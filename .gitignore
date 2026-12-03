@@ -1,0 +1,40 @@
+# ide
+.idea/
+.vscode/
+
+# build outputs
+bin/
+out/
+dist/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# proto tools
+proto/bin/
+
+# tests and coverage
+*.test
+*.out
+coverage.html
+
+# go
+vendor/
+__debug_bin*
+
+# frontend
+node_modules/
+services/frontend/dist/
+services/frontend/.env.local
+
+# env
+.env
+services/*/.env
+
+# os and logs
+.DS_Store
+Thumbs.db
+*.log
+tmp/
