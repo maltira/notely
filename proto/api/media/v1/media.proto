@@ -1,0 +1,62 @@
+syntax = "proto3";
+
+package media.v1;
+
+option go_package = "github.com/maltira/notely/proto/gen/go/media/v1;mediav1";
+
+enum MediaPurpose {
+  MEDIA_PURPOSE_UNSPECIFIED = 0;
+  MEDIA_PURPOSE_AVATAR = 1;
+  MEDIA_PURPOSE_PUBLICATION = 2;
+}
+
+message MediaFile {
+  string id = 1;
+  string url = 2;
+  string mime_type = 3;
+  int64 size_bytes = 4;
+  MediaPurpose purpose = 5;
+}
+
+service MediaService {
+  rpc UploadMedia(UploadMediaRequest) returns (UploadMediaResponse);
+}
+
+service MediaInternalService {
+  rpc AttachMedia(AttachMediaRequest) returns (AttachMediaResponse);
+  rpc DetachMedia(DetachMediaRequest) returns (DetachMediaResponse);
+  rpc DeleteMedia(DeleteMediaRequest) returns (DeleteMediaResponse);
+}
+
+message UploadMediaRequest {
+  string owner_id = 1;
+  MediaPurpose purpose = 2;
+  string filename = 3;
+  bytes content = 4;
+}
+
+message UploadMediaResponse {
+  MediaFile file = 1;
+}
+
+message AttachMediaRequest {
+  string owner_id = 1;
+  string entity_id = 2;
+  repeated string media_ids = 3;
+}
+
+message AttachMediaResponse {}
+
+message DetachMediaRequest {
+  string owner_id = 1;
+  repeated string media_ids = 2;
+}
+
+message DetachMediaResponse {}
+
+message DeleteMediaRequest {
+  string owner_id = 1;
+  string media_id = 2;
+}
+
+message DeleteMediaResponse {}

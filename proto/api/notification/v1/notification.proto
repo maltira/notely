@@ -1,0 +1,95 @@
+syntax = "proto3";
+
+package notification.v1;
+
+import "common/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/maltira/notely/proto/gen/go/notification/v1;notificationv1";
+
+enum NotificationType {
+  NOTIFICATION_TYPE_UNSPECIFIED = 0;
+  NOTIFICATION_TYPE_NEW_SUBSCRIBER = 1;
+  NOTIFICATION_TYPE_NEW_PUBLICATION = 2;
+  NOTIFICATION_TYPE_PUBLICATION_FAVORITED = 3;
+}
+
+message Notification {
+  string id = 1;
+  string recipient_id = 2;
+  string actor_id = 3;
+  NotificationType type = 4;
+  string entity_id = 5;
+  bytes payload_json = 6;
+  bool is_read = 7;
+  google.protobuf.Timestamp created_at = 8;
+}
+
+message NotificationPreferences {
+  bool on_new_subscriber = 1;
+  bool on_new_publication = 2;
+  bool on_publication_favorited = 3;
+  bool sound_enabled = 4;
+}
+
+service NotificationService {
+  rpc ListNotifications(ListNotificationsRequest) returns (ListNotificationsResponse);
+  rpc GetUnreadCount(GetUnreadCountRequest) returns (GetUnreadCountResponse);
+  rpc MarkAsRead(MarkAsReadRequest) returns (MarkAsReadResponse);
+  rpc MarkAllAsRead(MarkAllAsReadRequest) returns (MarkAllAsReadResponse);
+  rpc GetPreferences(GetPreferencesRequest) returns (GetPreferencesResponse);
+  rpc UpdatePreferences(UpdatePreferencesRequest) returns (UpdatePreferencesResponse);
+}
+
+message ListNotificationsRequest {
+  string user_id = 1;
+  common.v1.PaginationRequest pagination = 2;
+  bool unread_only = 3;
+}
+
+message ListNotificationsResponse {
+  repeated Notification notifications = 1;
+  common.v1.PaginationResponse pagination = 2;
+  int64 unread_count = 3;
+}
+
+message GetUnreadCountRequest {
+  string user_id = 1;
+}
+
+message GetUnreadCountResponse {
+  int64 unread_count = 1;
+}
+
+message MarkAsReadRequest {
+  string user_id = 1;
+  string notification_id = 2;
+}
+
+message MarkAsReadResponse {}
+
+message MarkAllAsReadRequest {
+  string user_id = 1;
+}
+
+message MarkAllAsReadResponse {}
+
+message GetPreferencesRequest {
+  string user_id = 1;
+}
+
+message GetPreferencesResponse {
+  NotificationPreferences preferences = 1;
+}
+
+message UpdatePreferencesRequest {
+  string user_id = 1;
+  optional bool on_new_subscriber = 2;
+  optional bool on_new_publication = 3;
+  optional bool on_publication_favorited = 4;
+  optional bool sound_enabled = 5;
+}
+
+message UpdatePreferencesResponse {
+  NotificationPreferences preferences = 1;
+}

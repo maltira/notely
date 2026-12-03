@@ -1,0 +1,211 @@
+syntax = "proto3";
+
+package publication.v1;
+
+import "common/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/maltira/notely/proto/gen/go/publication/v1;publicationv1";
+
+message Category {
+  string id = 1;
+  string name = 2;
+  int64 publications_count = 3;
+}
+
+message CategoryGroup {
+  string letter = 1;
+  repeated Category categories = 2;
+}
+
+message PublicationCategory {
+  string id = 1;
+  string category_id = 2;
+  string name = 3;
+  string background_color = 4;
+  string text_color = 5;
+  int32 display_order = 6;
+}
+
+message PublicationCategoryInput {
+  string name = 1;
+  string background_color = 2;
+  string text_color = 3;
+}
+
+message Publication {
+  string id = 1;
+  string user_id = 2;
+  string title = 3;
+  // сериализованный json-документ tiptap
+  bytes content_json = 4;
+  string plain_text = 5;
+  string background_color = 6;
+  bool is_draft = 7;
+  int64 favorites_count = 8;
+  repeated string media_ids = 9;
+  repeated PublicationCategory categories = 10;
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp updated_at = 12;
+}
+
+message Tutorial {
+  string id = 1;
+  string title = 2;
+  string description = 3;
+  string tutorial_type = 4;
+  string duration = 5;
+  string image = 6;
+  string button_text = 7;
+}
+
+service PublicationService {
+  rpc CreatePublication(CreatePublicationRequest) returns (CreatePublicationResponse);
+  rpc UpdatePublication(UpdatePublicationRequest) returns (UpdatePublicationResponse);
+  rpc DeletePublication(DeletePublicationRequest) returns (DeletePublicationResponse);
+  rpc GetPublication(GetPublicationRequest) returns (GetPublicationResponse);
+
+  rpc ListPublications(ListPublicationsRequest) returns (ListPublicationsResponse);
+  rpc ListPublicationsByAuthors(ListPublicationsByAuthorsRequest) returns (ListPublicationsByAuthorsResponse);
+  rpc ListPublicationsByUser(ListPublicationsByUserRequest) returns (ListPublicationsByUserResponse);
+
+  rpc ListCategories(ListCategoriesRequest) returns (ListCategoriesResponse);
+
+  rpc SetFavorite(SetFavoriteRequest) returns (SetFavoriteResponse);
+  rpc CheckFavoritesBatch(CheckFavoritesBatchRequest) returns (CheckFavoritesBatchResponse);
+  rpc ListFavorites(ListFavoritesRequest) returns (ListFavoritesResponse);
+
+  rpc ListTutorials(ListTutorialsRequest) returns (ListTutorialsResponse);
+}
+
+message CreatePublicationRequest {
+  string user_id = 1;
+  string title = 2;
+  bytes content_json = 3;
+  string background_color = 4;
+  bool is_draft = 5;
+  repeated PublicationCategoryInput categories = 6;
+  repeated string media_ids = 7;
+}
+
+message CreatePublicationResponse {
+  Publication publication = 1;
+}
+
+message UpdatePublicationRequest {
+  string id = 1;
+  string actor_id = 2;
+  bool is_admin = 3;
+  optional string title = 4;
+  optional bytes content_json = 5;
+  optional string background_color = 6;
+  optional bool is_draft = 7;
+  bool replace_categories = 8;
+  repeated PublicationCategoryInput categories = 9;
+  bool replace_media = 10;
+  repeated string media_ids = 11;
+  bool is_autosave = 12;
+}
+
+message UpdatePublicationResponse {
+  Publication publication = 1;
+  repeated string detached_media_ids = 2;
+}
+
+message DeletePublicationRequest {
+  string id = 1;
+  string actor_id = 2;
+  bool is_admin = 3;
+}
+
+message DeletePublicationResponse {}
+
+message GetPublicationRequest {
+  string id = 1;
+  optional string viewer_id = 2;
+  bool is_admin = 3;
+}
+
+message GetPublicationResponse {
+  Publication publication = 1;
+}
+
+message ListPublicationsRequest {
+  common.v1.PaginationRequest pagination = 1;
+  string search = 2;
+  string category_id = 3;
+  string category_name = 4;
+}
+
+message ListPublicationsResponse {
+  repeated Publication publications = 1;
+  common.v1.PaginationResponse pagination = 2;
+}
+
+message ListPublicationsByAuthorsRequest {
+  repeated string author_ids = 1;
+  common.v1.PaginationRequest pagination = 2;
+  string search = 3;
+}
+
+message ListPublicationsByAuthorsResponse {
+  repeated Publication publications = 1;
+  common.v1.PaginationResponse pagination = 2;
+}
+
+message ListPublicationsByUserRequest {
+  string user_id = 1;
+  bool is_draft = 2;
+  common.v1.PaginationRequest pagination = 3;
+  string search = 4;
+}
+
+message ListPublicationsByUserResponse {
+  repeated Publication publications = 1;
+  common.v1.PaginationResponse pagination = 2;
+}
+
+message ListCategoriesRequest {
+  string search = 1;
+}
+
+message ListCategoriesResponse {
+  repeated CategoryGroup groups = 1;
+}
+
+message SetFavoriteRequest {
+  string user_id = 1;
+  string publication_id = 2;
+  bool is_favorite = 3;
+}
+
+message SetFavoriteResponse {
+  bool is_favorite = 1;
+  int64 favorites_count = 2;
+}
+
+message CheckFavoritesBatchRequest {
+  string user_id = 1;
+  repeated string publication_ids = 2;
+}
+
+message CheckFavoritesBatchResponse {
+  map<string, bool> favorites = 1;
+}
+
+message ListFavoritesRequest {
+  string user_id = 1;
+  common.v1.PaginationRequest pagination = 2;
+  string search = 3;
+}
+
+message ListFavoritesResponse {
+  repeated Publication publications = 1;
+  common.v1.PaginationResponse pagination = 2;
+}
+
+message ListTutorialsRequest {}
+
+message ListTutorialsResponse {
+  repeated Tutorial tutorials = 1;
+}
