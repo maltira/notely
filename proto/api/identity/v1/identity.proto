@@ -1,0 +1,411 @@
+syntax = "proto3";
+
+package identity.v1;
+
+import "common/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/maltira/notely/proto/gen/go/identity/v1;identityv1";
+
+enum TwoFactorMethod {
+  TWO_FACTOR_METHOD_UNSPECIFIED = 0;
+  TWO_FACTOR_METHOD_NONE = 1;
+  TWO_FACTOR_METHOD_EMAIL = 2;
+  TWO_FACTOR_METHOD_TOTP = 3;
+}
+
+enum ThemeMode {
+  THEME_MODE_UNSPECIFIED = 0;
+  THEME_MODE_LIGHT = 1;
+  THEME_MODE_DARK = 2;
+  THEME_MODE_SYSTEM = 3;
+}
+
+enum FeedLayout {
+  FEED_LAYOUT_UNSPECIFIED = 0;
+  FEED_LAYOUT_GRID = 1;
+  FEED_LAYOUT_LIST = 2;
+}
+
+message Group {
+  string id = 1;
+  string name = 2;
+  bool is_default = 3;
+  bool is_available = 4;
+  bool can_publish_posts = 5;
+}
+
+message User {
+  string id = 1;
+  string name = 2;
+  optional string description = 3;
+  optional string avatar_url = 4;
+  string email = 5;
+  string group_id = 6;
+  Group group = 7;
+  bool is_block = 8;
+  TwoFactorMethod two_factor_method = 9;
+  google.protobuf.Timestamp last_visit_at = 10;
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp updated_at = 12;
+}
+
+message UserSummary {
+  string id = 1;
+  string name = 2;
+  optional string description = 3;
+  optional string avatar_url = 4;
+  string group_name = 5;
+  bool is_block = 6;
+}
+
+message UserPreferences {
+  ThemeMode theme = 1;
+  FeedLayout feed_layout = 2;
+  bool is_greeting_closed = 3;
+}
+
+message Session {
+  string id = 1;
+  string ip = 2;
+  string user_agent = 3;
+  string device_name = 4;
+  bool is_current = 5;
+  google.protobuf.Timestamp last_used_at = 6;
+  google.protobuf.Timestamp created_at = 7;
+}
+
+message AuthTokens {
+  string access_token = 1;
+  string refresh_token = 2;
+  string session_id = 3;
+  google.protobuf.Timestamp access_expires_at = 4;
+  google.protobuf.Timestamp refresh_expires_at = 5;
+}
+
+message ClientMeta {
+  string ip = 1;
+  string user_agent = 2;
+}
+
+// публичный grpc-сервис (вызывается из api-gateway от лица пользователя)
+service IdentityService {
+  // аутентификация
+  rpc Register(RegisterRequest) returns (RegisterResponse);
+  rpc Login(LoginRequest) returns (LoginResponse);
+  rpc VerifyTwoFactor(VerifyTwoFactorRequest) returns (VerifyTwoFactorResponse);
+  rpc Refresh(RefreshRequest) returns (RefreshResponse);
+  rpc Logout(LogoutRequest) returns (LogoutResponse);
+
+  // сброс пароля по почте
+  rpc RequestPasswordReset(RequestPasswordResetRequest) returns (RequestPasswordResetResponse);
+  rpc ConfirmPasswordReset(ConfirmPasswordResetRequest) returns (ConfirmPasswordResetResponse);
+
+  // настройка 2fa
+  rpc SetupTOTP(SetupTOTPRequest) returns (SetupTOTPResponse);
+  rpc EnableTwoFactor(EnableTwoFactorRequest) returns (EnableTwoFactorResponse);
+  rpc DisableTwoFactor(DisableTwoFactorRequest) returns (DisableTwoFactorResponse);
+
+  // активные сессии
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse);
+  rpc RevokeSession(RevokeSessionRequest) returns (RevokeSessionResponse);
+  rpc RevokeOtherSessions(RevokeOtherSessionsRequest) returns (RevokeOtherSessionsResponse);
+  rpc RevokeAllSessions(RevokeAllSessionsRequest) returns (RevokeAllSessionsResponse);
+
+  // профиль и настройки интерфейса
+  rpc GetProfile(GetProfileRequest) returns (GetProfileResponse);
+  rpc UpdateProfile(UpdateProfileRequest) returns (UpdateProfileResponse);
+  rpc ChangeEmail(ChangeEmailRequest) returns (ChangeEmailResponse);
+  rpc ChangePassword(ChangePasswordRequest) returns (ChangePasswordResponse);
+  rpc DeleteAccount(DeleteAccountRequest) returns (DeleteAccountResponse);
+  rpc GetPreferences(GetPreferencesRequest) returns (GetPreferencesResponse);
+  rpc UpdatePreferences(UpdatePreferencesRequest) returns (UpdatePreferencesResponse);
+
+  // авторы и администрирование пользователей
+  rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
+  rpc GetUserByID(GetUserByIDRequest) returns (GetUserByIDResponse);
+  rpc AdminCreateUser(AdminCreateUserRequest) returns (AdminCreateUserResponse);
+  rpc AdminUpdateUser(AdminUpdateUserRequest) returns (AdminUpdateUserResponse);
+  rpc AdminSetUserBlock(AdminSetUserBlockRequest) returns (AdminSetUserBlockResponse);
+  rpc AdminDeleteUser(AdminDeleteUserRequest) returns (AdminDeleteUserResponse);
+  rpc ListGroups(ListGroupsRequest) returns (ListGroupsResponse);
+}
+
+// внутренний grpc-сервис для агрегации и проверки прав доступа
+service IdentityInternalService {
+  rpc GetUsersByIDs(GetUsersByIDsRequest) returns (GetUsersByIDsResponse);
+  rpc CheckUserAccess(CheckUserAccessRequest) returns (CheckUserAccessResponse);
+}
+
+message RegisterRequest {
+  string name = 1;
+  string email = 2;
+  string password = 3;
+  ClientMeta client = 4;
+}
+
+message RegisterResponse {
+  User user = 1;
+  AuthTokens tokens = 2;
+}
+
+message LoginRequest {
+  string email = 1;
+  string password = 2;
+  ClientMeta client = 3;
+}
+
+message LoginResponse {
+  bool two_factor_required = 1;
+  string challenge_id = 2;
+  TwoFactorMethod two_factor_method = 3;
+  User user = 4;
+  AuthTokens tokens = 5;
+}
+
+message VerifyTwoFactorRequest {
+  string challenge_id = 1;
+  string code = 2;
+  ClientMeta client = 3;
+}
+
+message VerifyTwoFactorResponse {
+  User user = 1;
+  AuthTokens tokens = 2;
+}
+
+message RefreshRequest {
+  string refresh_token = 1;
+  ClientMeta client = 2;
+}
+
+message RefreshResponse {
+  User user = 1;
+  AuthTokens tokens = 2;
+}
+
+message LogoutRequest {
+  string user_id = 1;
+  string session_id = 2;
+}
+
+message LogoutResponse {}
+
+message RequestPasswordResetRequest {
+  string email = 1;
+}
+
+message RequestPasswordResetResponse {}
+
+message ConfirmPasswordResetRequest {
+  string token = 1;
+  string new_password = 2;
+}
+
+message ConfirmPasswordResetResponse {}
+
+message SetupTOTPRequest {
+  string user_id = 1;
+}
+
+message SetupTOTPResponse {
+  string secret = 1;
+  string otpauth_url = 2;
+}
+
+message EnableTwoFactorRequest {
+  string user_id = 1;
+  TwoFactorMethod method = 2;
+  string code = 3;
+}
+
+message EnableTwoFactorResponse {}
+
+message DisableTwoFactorRequest {
+  string user_id = 1;
+  string password = 2;
+}
+
+message DisableTwoFactorResponse {}
+
+message ListSessionsRequest {
+  string user_id = 1;
+  string current_session_id = 2;
+}
+
+message ListSessionsResponse {
+  repeated Session sessions = 1;
+}
+
+message RevokeSessionRequest {
+  string user_id = 1;
+  string session_id = 2;
+}
+
+message RevokeSessionResponse {}
+
+message RevokeOtherSessionsRequest {
+  string user_id = 1;
+  string current_session_id = 2;
+}
+
+message RevokeOtherSessionsResponse {}
+
+message RevokeAllSessionsRequest {
+  string user_id = 1;
+}
+
+message RevokeAllSessionsResponse {}
+
+message GetProfileRequest {
+  string user_id = 1;
+}
+
+message GetProfileResponse {
+  User user = 1;
+  UserPreferences preferences = 2;
+}
+
+message UpdateProfileRequest {
+  string user_id = 1;
+  optional string name = 2;
+  optional string description = 3;
+  optional string avatar_url = 4;
+  optional string avatar_media_id = 5;
+}
+
+message UpdateProfileResponse {
+  User user = 1;
+  optional string previous_avatar_media_id = 2;
+}
+
+message ChangeEmailRequest {
+  string user_id = 1;
+  string new_email = 2;
+  string current_password = 3;
+}
+
+message ChangeEmailResponse {
+  User user = 1;
+}
+
+message ChangePasswordRequest {
+  string user_id = 1;
+  string current_password = 2;
+  string new_password = 3;
+  string current_session_id = 4;
+}
+
+message ChangePasswordResponse {}
+
+message DeleteAccountRequest {
+  string user_id = 1;
+  string password = 2;
+}
+
+message DeleteAccountResponse {}
+
+message GetPreferencesRequest {
+  string user_id = 1;
+}
+
+message GetPreferencesResponse {
+  UserPreferences preferences = 1;
+}
+
+message UpdatePreferencesRequest {
+  string user_id = 1;
+  optional ThemeMode theme = 2;
+  optional FeedLayout feed_layout = 3;
+  optional bool is_greeting_closed = 4;
+}
+
+message UpdatePreferencesResponse {
+  UserPreferences preferences = 1;
+}
+
+message ListUsersRequest {
+  common.v1.PaginationRequest pagination = 1;
+  string search = 2;
+  string sort_by = 3;
+  bool sort_desc = 4;
+  bool include_email = 5;
+}
+
+message ListUsersResponse {
+  repeated User users = 1;
+  common.v1.PaginationResponse pagination = 2;
+}
+
+message GetUserByIDRequest {
+  string user_id = 1;
+  bool include_email = 2;
+}
+
+message GetUserByIDResponse {
+  User user = 1;
+}
+
+message AdminCreateUserRequest {
+  string name = 1;
+  string email = 2;
+  string password = 3;
+  string group_id = 4;
+}
+
+message AdminCreateUserResponse {
+  User user = 1;
+}
+
+message AdminUpdateUserRequest {
+  string user_id = 1;
+  optional string name = 2;
+  optional string email = 3;
+  optional string description = 4;
+  optional string group_id = 5;
+  optional bool is_block = 6;
+}
+
+message AdminUpdateUserResponse {
+  User user = 1;
+}
+
+message AdminSetUserBlockRequest {
+  string user_id = 1;
+  bool is_block = 2;
+}
+
+message AdminSetUserBlockResponse {
+  User user = 1;
+}
+
+message AdminDeleteUserRequest {
+  string user_id = 1;
+}
+
+message AdminDeleteUserResponse {}
+
+message ListGroupsRequest {}
+
+message ListGroupsResponse {
+  repeated Group groups = 1;
+}
+
+message GetUsersByIDsRequest {
+  repeated string user_ids = 1;
+}
+
+message GetUsersByIDsResponse {
+  map<string, UserSummary> users = 1;
+}
+
+message CheckUserAccessRequest {
+  string user_id = 1;
+}
+
+message CheckUserAccessResponse {
+  bool exists = 1;
+  bool is_block = 2;
+  bool can_publish_posts = 3;
+  string group_name = 4;
+}

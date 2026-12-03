@@ -1,0 +1,98 @@
+syntax = "proto3";
+
+package subscription.v1;
+
+import "common/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/maltira/notely/proto/gen/go/subscription/v1;subscriptionv1";
+
+message SubscriptionItem {
+  string id = 1;
+  string user_id = 2;
+  string target_id = 3;
+  google.protobuf.Timestamp created_at = 4;
+}
+
+service SubscriptionService {
+  rpc Subscribe(SubscribeRequest) returns (SubscribeResponse);
+  rpc Unsubscribe(UnsubscribeRequest) returns (UnsubscribeResponse);
+  rpc ListSubscriptions(ListSubscriptionsRequest) returns (ListSubscriptionsResponse);
+  rpc ListSubscribers(ListSubscribersRequest) returns (ListSubscribersResponse);
+  rpc CheckBatchSubscribed(CheckBatchSubscribedRequest) returns (CheckBatchSubscribedResponse);
+  rpc GetStats(GetStatsRequest) returns (GetStatsResponse);
+}
+
+// внутренний сервис для ленты подписок (api-gateway) и рассылки уведомлений (notification-service)
+service SubscriptionInternalService {
+  rpc GetFollowingIDs(GetFollowingIDsRequest) returns (GetFollowingIDsResponse);
+  rpc GetSubscriberIDs(GetSubscriberIDsRequest) returns (GetSubscriberIDsResponse);
+}
+
+message SubscribeRequest {
+  string user_id = 1;
+  string target_id = 2;
+}
+
+message SubscribeResponse {}
+
+message UnsubscribeRequest {
+  string user_id = 1;
+  string target_id = 2;
+}
+
+message UnsubscribeResponse {}
+
+message ListSubscriptionsRequest {
+  string user_id = 1;
+  common.v1.PaginationRequest pagination = 2;
+}
+
+message ListSubscriptionsResponse {
+  repeated SubscriptionItem items = 1;
+  common.v1.PaginationResponse pagination = 2;
+}
+
+message ListSubscribersRequest {
+  string user_id = 1;
+  common.v1.PaginationRequest pagination = 2;
+}
+
+message ListSubscribersResponse {
+  repeated SubscriptionItem items = 1;
+  common.v1.PaginationResponse pagination = 2;
+}
+
+message CheckBatchSubscribedRequest {
+  string user_id = 1;
+  repeated string target_ids = 2;
+}
+
+message CheckBatchSubscribedResponse {
+  map<string, bool> subscribed = 1;
+}
+
+message GetStatsRequest {
+  string user_id = 1;
+}
+
+message GetStatsResponse {
+  int64 followers_count = 1;
+  int64 following_count = 2;
+}
+
+message GetFollowingIDsRequest {
+  string user_id = 1;
+}
+
+message GetFollowingIDsResponse {
+  repeated string target_ids = 1;
+}
+
+message GetSubscriberIDsRequest {
+  string author_id = 1;
+}
+
+message GetSubscriberIDsResponse {
+  repeated string subscriber_ids = 1;
+}

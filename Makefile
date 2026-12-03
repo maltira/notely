@@ -3,8 +3,9 @@ export
 
 SHELL := /bin/sh
 COMPOSE := docker compose
+PROTO_BIN := $(CURDIR)/proto/bin
 
-.PHONY: help up down restart logs ps reset config migrate proto build vet test check-db
+.PHONY: help up down restart logs ps reset config migrate proto-tools proto build vet test check-db
 
 help: ## показать список доступных команд
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -33,14 +34,36 @@ reset: ## остановить контейнеры и удалить все vol
 check-db: ## проверить создание 5 бд и изоляцию пользователей postgres
 	@docker exec notely-postgres psql -U "$${POSTGRES_USER:-postgres}" -d "$${POSTGRES_DB:-postgres}" -c "\l"
 
-proto: ## сгенерировать go-код из proto/ через docker buf
-	docker run --rm -v "$(CURDIR)/proto:/workspace" -w /workspace bufbuild/buf:1.50.0 generate
+proto-tools: ## установить buf и плагины генерации go-кода в proto/bin
+	@cd proto && GOTOOLCHAIN=local GOBIN=$(PROTO_BIN) go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11
+	@cd proto && GOTOOLCHAIN=local GOBIN=$(PROTO_BIN) go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+	@cd proto && GOTOOLCHAIN=local GOBIN=$(PROTO_BIN) go install github.com/bufbuild/buf/cmd/buf@v1.50.0
+
+proto: proto-tools ## провалидировать и сгенерировать go-код из proto/
+	@cd proto && ./bin/buf lint && ./bin/buf generate
+	@echo "proto code generated in proto/gen/go"
 
 vet: ## запустить go vet по всем модулям go.work
-	go list -f '{{.Dir}}' -m | xargs -I{} sh -c 'cd "{}" && go vet ./...'
+	@set -e; \
+	dirs=$$(go list -f '{{.Dir}}' -m); \
+	for d in $$dirs; do \
+		echo "== vet $$d"; \
+		(cd "$$d" && go vet ./...) || exit 1; \
+	done
 
 build: ## собрать все go-модули из go.work
-	go list -f '{{.Dir}}' -m | xargs -I{} sh -c 'cd "{}" && go build ./...' 2>&1 && echo "✅ Build successful"
+	@set -e; \
+	dirs=$$(go list -f '{{.Dir}}' -m); \
+	for d in $$dirs; do \
+		echo "== build $$d"; \
+		(cd "$$d" && go build ./...) || exit 1; \
+	done; \
+	echo "✅ Build successful"
 
 test: ## запустить unit-тесты go с -race по всем модулям go.work
-	go list -f '{{.Dir}}' -m | xargs -I{} sh -c 'cd "{}" && go test -race ./...'
+	@set -e; \
+	dirs=$$(go list -f '{{.Dir}}' -m); \
+	for d in $$dirs; do \
+		echo "== test $$d"; \
+		(cd "$$d" && go test -race -count=1 ./...) || exit 1; \
+	done
