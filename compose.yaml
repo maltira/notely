@@ -1,0 +1,270 @@
+services:
+  # ==============================================
+  # INFRASTRUCTURE
+  # ==============================================
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: notely-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres_dev_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+      IDENTITY_DB_NAME: ${IDENTITY_DB_NAME:-identity_db}
+      IDENTITY_DB_USER: ${IDENTITY_DB_USER:-identity_user}
+      IDENTITY_DB_PASS: ${IDENTITY_DB_PASS:-identity_dev_pass}
+      PUBLICATION_DB_NAME: ${PUBLICATION_DB_NAME:-publication_db}
+      PUBLICATION_DB_USER: ${PUBLICATION_DB_USER:-publication_user}
+      PUBLICATION_DB_PASS: ${PUBLICATION_DB_PASS:-publication_dev_pass}
+      SUBSCRIPTION_DB_NAME: ${SUBSCRIPTION_DB_NAME:-subscription_db}
+      SUBSCRIPTION_DB_USER: ${SUBSCRIPTION_DB_USER:-subscription_user}
+      SUBSCRIPTION_DB_PASS: ${SUBSCRIPTION_DB_PASS:-subscription_dev_pass}
+      NOTIFICATION_DB_NAME: ${NOTIFICATION_DB_NAME:-notification_db}
+      NOTIFICATION_DB_USER: ${NOTIFICATION_DB_USER:-notification_user}
+      NOTIFICATION_DB_PASS: ${NOTIFICATION_DB_PASS:-notification_dev_pass}
+      MEDIA_DB_NAME: ${MEDIA_DB_NAME:-media_db}
+      MEDIA_DB_USER: ${MEDIA_DB_USER:-media_user}
+      MEDIA_DB_PASS: ${MEDIA_DB_PASS:-media_dev_pass}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/postgres/init-dbs.sh:/docker-entrypoint-initdb.d/01-init-dbs.sh:ro
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-postgres}" ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - notely-network
+
+  migrate:
+    image: migrate/migrate:v4.19.1
+    container_name: notely-migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      IDENTITY_DB_NAME: ${IDENTITY_DB_NAME:-identity_db}
+      IDENTITY_DB_USER: ${IDENTITY_DB_USER:-identity_user}
+      IDENTITY_DB_PASS: ${IDENTITY_DB_PASS:-identity_dev_pass}
+      PUBLICATION_DB_NAME: ${PUBLICATION_DB_NAME:-publication_db}
+      PUBLICATION_DB_USER: ${PUBLICATION_DB_USER:-publication_user}
+      PUBLICATION_DB_PASS: ${PUBLICATION_DB_PASS:-publication_dev_pass}
+      SUBSCRIPTION_DB_NAME: ${SUBSCRIPTION_DB_NAME:-subscription_db}
+      SUBSCRIPTION_DB_USER: ${SUBSCRIPTION_DB_USER:-subscription_user}
+      SUBSCRIPTION_DB_PASS: ${SUBSCRIPTION_DB_PASS:-subscription_dev_pass}
+      NOTIFICATION_DB_NAME: ${NOTIFICATION_DB_NAME:-notification_db}
+      NOTIFICATION_DB_USER: ${NOTIFICATION_DB_USER:-notification_user}
+      NOTIFICATION_DB_PASS: ${NOTIFICATION_DB_PASS:-notification_dev_pass}
+      MEDIA_DB_NAME: ${MEDIA_DB_NAME:-media_db}
+      MEDIA_DB_USER: ${MEDIA_DB_USER:-media_user}
+      MEDIA_DB_PASS: ${MEDIA_DB_PASS:-media_dev_pass}
+    volumes:
+      - ./migrations:/migrations:ro
+    entrypoint: [ "/bin/sh", "-c" ]
+    command:
+      - |
+        set -e
+        run_migrations() {
+          svc="$$1"; user="$$2"; pass="$$3"; db="$$4"
+          if ls "/migrations/$$svc"/*.sql >/dev/null 2>&1; then
+            echo "applying migrations for $$svc ($$db as $$user)..."
+            migrate -path="/migrations/$$svc" -database="postgres://$$user:$$pass@postgres:5432/$$db?sslmode=disable" up
+          else
+            echo "no migrations yet for $$svc, skipping"
+          fi
+        }
+        run_migrations identity "$$IDENTITY_DB_USER" "$$IDENTITY_DB_PASS" "$$IDENTITY_DB_NAME"
+        run_migrations publication "$$PUBLICATION_DB_USER" "$$PUBLICATION_DB_PASS" "$$PUBLICATION_DB_NAME"
+        run_migrations subscription "$$SUBSCRIPTION_DB_USER" "$$SUBSCRIPTION_DB_PASS" "$$SUBSCRIPTION_DB_NAME"
+        run_migrations notification "$$NOTIFICATION_DB_USER" "$$NOTIFICATION_DB_PASS" "$$NOTIFICATION_DB_NAME"
+        run_migrations media "$$MEDIA_DB_USER" "$$MEDIA_DB_PASS" "$$MEDIA_DB_NAME"
+        echo "migrations step completed"
+    networks:
+      - notely-network
+
+  kafka:
+    image: confluentinc/cp-kafka:8.3.1
+    container_name: notely-kafka
+    restart: unless-stopped
+    ports:
+      - "${KAFKA_PORT:-9092}:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093,PLAINTEXT_HOST://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:${KAFKA_PORT:-9092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 24
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:-MkU3OEVBNTcwNTJENDM2Qk}
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: [ "CMD-SHELL", "/usr/bin/kafka-broker-api-versions --bootstrap-server localhost:9092 >/dev/null 2>&1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    networks:
+      - notely-network
+
+  kafka-init:
+    image: confluentinc/cp-kafka:8.3.1
+    container_name: notely-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: [ "/bin/sh", "-c" ]
+    command:
+      - |
+        set -e
+        for topic in subscription.created publication.published publication.favorited publication.deleted user.deleted; do
+          echo "creating topic: $$topic"
+          kafka-topics \
+            --bootstrap-server kafka:29092 \
+            --create \
+            --if-not-exists \
+            --topic "$$topic" \
+            --partitions 3 \
+            --replication-factor 1
+        done
+        kafka-topics --bootstrap-server kafka:29092 --list
+    networks:
+      - notely-network
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: notely-kafka-ui
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "${KAFKA_UI_PORT:-8090}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: notely-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+      KAFKA_CLUSTERS_0_METRICS_TYPE: KRAFT
+      DYNAMIC_CONFIG_ENABLED: "true"
+    networks:
+      - notely-network
+
+  redis:
+    image: redis:7.2-alpine
+    container_name: notely-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - notely-network
+
+  mailpit:
+    image: axllent/mailpit:v1.31.4
+    container_name: notely-mailpit
+    restart: unless-stopped
+    ports:
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+    environment:
+      MP_MAX_MESSAGES: 500
+    networks:
+      - notely-network
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest-dev@sha256:9044eb78c8519301ccc99f35fa752bebd1c61519fd6a4e056b8005391f624eae
+    container_name: notely-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-notely_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-notely_minio_dev_pass}
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/minio/health/live" ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - notely-network
+
+  minio-init:
+    image: cgr.dev/chainguard/minio:latest-dev@sha256:9044eb78c8519301ccc99f35fa752bebd1c61519fd6a4e056b8005391f624eae
+    container_name: notely-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-notely_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-notely_minio_dev_pass}
+      MINIO_AVATARS_BUCKET: ${MINIO_AVATARS_BUCKET:-avatars}
+      MINIO_PUBLICATIONS_BUCKET: ${MINIO_PUBLICATIONS_BUCKET:-publications}
+    volumes:
+      - ./scripts/minio/init-buckets.sh:/init-buckets.sh:ro
+    entrypoint: [ "/bin/sh", "/init-buckets.sh" ]
+    networks:
+      - notely-network
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: notely-nginx
+    restart: unless-stopped
+    ports:
+      - "${NGINX_PORT:-8080}:80"
+    environment:
+      GATEWAY_PORT: ${GATEWAY_PORT:-8000}
+      NGINX_ENVSUBST_FILTER: GATEWAY_PORT
+    volumes:
+      - ./nginx/templates:/etc/nginx/templates:ro
+      - ./nginx/proxy_params.conf:/etc/nginx/notely/proxy_params.conf:ro
+      - ./nginx/html:/usr/share/nginx/html:ro
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/nginx-health" ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      notely-network:
+        # фиксированный адрес: api-gateway доверяет X-Forwarded-For только от него (TRUSTED_PROXIES)
+        ipv4_address: 172.28.20.10
+
+networks:
+  notely-network:
+    name: notely-network
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.20.0/24
+          ip_range: 172.28.20.128/25
+
+volumes:
+  postgres_data:
+  kafka_data:
+  redis_data:
+  minio_data:

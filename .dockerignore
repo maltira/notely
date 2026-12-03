@@ -1,0 +1,13 @@
+.git
+.gitignore
+.idea
+.vscode
+.env
+services/*/.env
+README.md
+**/bin
+**/dist
+**/tmp
+**/*.test
+**/*.out
+**/node_modules
