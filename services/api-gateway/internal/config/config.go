@@ -1,0 +1,30 @@
+package config
+
+import (
+	"time"
+
+	pkgconfig "github.com/maltira/notely/pkg/config"
+)
+
+type Config struct {
+	Env                string        `env:"ENV" envDefault:"development"`
+	Port               string        `env:"PORT" envDefault:"8000"`
+	IdentityAddr       string        `env:"IDENTITY_ADDR" envDefault:"identity-service:8001"`
+	RedisURL           string        `env:"REDIS_URL,required"`
+	JWTSecret          string        `env:"JWT_SECRET,required"`
+	GRPCTimeout        time.Duration `env:"GRPC_TIMEOUT" envDefault:"5s"`
+	TrustedProxies     []string      `env:"TRUSTED_PROXIES" envSeparator:","`
+	FrontendURL        string        `env:"FRONTEND_URL" envDefault:"http://localhost:8080"`
+	CORSAllowedOrigins []string      `env:"CORS_ALLOWED_ORIGINS" envSeparator:"," envDefault:"http://localhost:8080,http://localhost:3000"`
+	RateLimitAPI       string        `env:"RATE_LIMIT_API" envDefault:"300/1m"`
+	RateLimitWrite     string        `env:"RATE_LIMIT_WRITE" envDefault:"60/1m"`
+	RateLimitUpload    string        `env:"RATE_LIMIT_UPLOAD" envDefault:"10/1m"`
+}
+
+func Load() (*Config, error) {
+	var cfg Config
+	if err := pkgconfig.Load(&cfg); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}

@@ -32,7 +32,7 @@ services:
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-postgres}" ]
+      test: [ "CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-postgres}" ]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -228,6 +228,89 @@ services:
     networks:
       - notely-network
 
+  # ==============================================
+  # BACKEND SERVICES
+  # ==============================================
+
+  identity-service:
+    build:
+      context: .
+      dockerfile: services/identity-service/Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+        GOSUMDB: ${GOSUMDB:-sum.golang.org}
+    container_name: notely-identity
+    restart: unless-stopped
+    environment:
+      ENV: ${ENV:-development}
+      PORT: ${IDENTITY_PORT:-8001}
+      DATABASE_URL: postgres://${IDENTITY_DB_USER:-identity_user}:${IDENTITY_DB_PASS:-identity_dev_pass}@postgres:5432/${IDENTITY_DB_NAME:-identity_db}?sslmode=disable
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:29092}
+      JWT_SECRET: ${JWT_SECRET:-change-me-dev-secret-at-least-32-bytes-long}
+      TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:-}
+      ACCESS_TOKEN_DURATION: ${ACCESS_TOKEN_DURATION:-15m}
+      REFRESH_TOKEN_DURATION: ${REFRESH_TOKEN_DURATION:-720h}
+      VERIFICATION_TTL: ${VERIFICATION_TTL:-15m}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USER: ${SMTP_USER:-noreply@notely.local}
+      SMTP_PASS: ${SMTP_PASS:-}
+    healthcheck:
+      test: ["CMD", "./identity", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    networks:
+      - notely-network
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+        GOSUMDB: ${GOSUMDB:-sum.golang.org}
+    container_name: notely-gateway
+    restart: unless-stopped
+    environment:
+      ENV: ${ENV:-development}
+      PORT: ${GATEWAY_PORT:-8000}
+      IDENTITY_ADDR: identity-service:${IDENTITY_PORT:-8001}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      JWT_SECRET: ${JWT_SECRET:-change-me-dev-secret-at-least-32-bytes-long}
+      GRPC_TIMEOUT: ${GRPC_TIMEOUT:-5s}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.28.20.10}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:8080,http://localhost:3000}
+      RATE_LIMIT_API: ${RATE_LIMIT_API:-300/1m}
+      RATE_LIMIT_WRITE: ${RATE_LIMIT_WRITE:-60/1m}
+      RATE_LIMIT_UPLOAD: ${RATE_LIMIT_UPLOAD:-10/1m}
+    healthcheck:
+      test: ["CMD", "./gateway", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    depends_on:
+      redis:
+        condition: service_healthy
+      identity-service:
+        condition: service_healthy
+    networks:
+      - notely-network
+
   nginx:
     image: nginx:1.27-alpine
     container_name: notely-nginx
@@ -244,6 +327,8 @@ services:
     depends_on:
       minio-init:
         condition: service_completed_successfully
+      api-gateway:
+        condition: service_healthy
     healthcheck:
       test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/nginx-health" ]
       interval: 10s

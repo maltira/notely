@@ -22,9 +22,10 @@ var (
 
 // Claims содержит данные авторизованного пользователя внутри access JWT.
 type Claims struct {
-	UserID    string `json:"user_id"`
-	SessionID string `json:"session_id"`
-	GroupName string `json:"group_name"`
+	UserID     string `json:"user_id"`
+	SessionID  string `json:"session_id"`
+	Role       string `json:"role"`
+	IssuedAtMs int64  `json:"iat_ms"`
 	jwtlib.RegisteredClaims
 }
 
@@ -49,14 +50,15 @@ func NewManager(secret string, accessTTL time.Duration) (*Manager, error) {
 }
 
 // GenerateAccessToken выпускает подписанный HS256 access JWT.
-func (m *Manager) GenerateAccessToken(userID, sessionID, groupName string) (string, time.Time, error) {
+func (m *Manager) GenerateAccessToken(userID, sessionID, role string) (string, time.Time, error) {
 	now := time.Now().UTC()
 	expiresAt := now.Add(m.accessTTL)
 
 	claims := Claims{
-		UserID:    userID,
-		SessionID: sessionID,
-		GroupName: groupName,
+		UserID:     userID,
+		SessionID:  sessionID,
+		Role:       role,
+		IssuedAtMs: now.UnixMilli(),
 		RegisteredClaims: jwtlib.RegisteredClaims{
 			ID:        uuid.NewString(),
 			Subject:   userID,

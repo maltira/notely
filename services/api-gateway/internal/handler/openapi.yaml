@@ -1,0 +1,384 @@
+openapi: 3.0.3
+info:
+  title: Notely API Gateway
+  version: 0.2.1
+  description: Единый REST API платформы Notely (access JWT в Authorization Bearer, refresh token в HttpOnly cookie).
+servers:
+  - url: /
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IDParam:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    PageParam:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    LimitParam:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    SearchParam:
+      name: search
+      in: query
+      schema: { type: string }
+    SortByParam:
+      name: sort_by
+      in: query
+      schema: { type: string }
+    SortDescParam:
+      name: sort_desc
+      in: query
+      schema: { type: boolean, default: false }
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        code: { type: integer }
+        error: { type: string }
+        reason: { type: string }
+        request_id: { type: string }
+    MessageResponse:
+      type: object
+      properties:
+        message: { type: string }
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe
+      responses:
+        '200': { description: OK }
+  /readyz:
+    get:
+      summary: Readiness probe
+      responses:
+        '200': { description: Ready }
+        '503': { description: Degraded }
+  /api/v1/auth/register:
+    post:
+      summary: Регистрация пользователя
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 64 }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8, maxLength: 24 }
+      responses:
+        '201': { description: Пользователь создан, access_token в JSON, refresh_token в HttpOnly cookie }
+        '400': { description: Ошибка валидации }
+        '409': { description: Email уже занят }
+  /api/v1/auth/login:
+    post:
+      summary: Вход (с поддержкой 2FA)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200': { description: Токены либо challenge_id для второго шага 2FA }
+        '401': { description: Неверные учётные данные }
+  /api/v1/auth/verify-2fa:
+    post:
+      summary: Подтверждение кода 2FA (email OTP или TOTP)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_id, code]
+              properties:
+                challenge_id: { type: string }
+                code: { type: string }
+      responses:
+        '200': { description: Авторизация завершена }
+        '401': { description: Неверный или истёкший код }
+        '429': { description: Превышен лимит попыток }
+  /api/v1/auth/refresh:
+    post:
+      summary: Обновление access_token и ротация refresh_token cookie
+      responses:
+        '200': { description: Новая пара токенов }
+        '401': { description: Refresh-токен недействителен }
+  /api/v1/auth/logout:
+    post:
+      summary: Выход из текущей сессии
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Выход выполнен }
+  /api/v1/auth/status:
+    get:
+      summary: Текущий авторизованный пользователь
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Профиль пользователя }
+  /api/v1/auth/password-reset/request:
+    post:
+      summary: Запрос сброса пароля по почте
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '200': { description: Нейтральное подтверждение }
+  /api/v1/auth/password-reset/confirm:
+    post:
+      summary: Подтверждение сброса пароля и отзыв всех сессий
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, new_password]
+              properties:
+                token: { type: string }
+                new_password: { type: string, minLength: 8, maxLength: 24 }
+      responses:
+        '200': { description: Пароль обновлён }
+  /api/v1/settings:
+    get:
+      summary: Текущие настройки пользователя
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Профиль пользователя }
+  /api/v1/settings/profile:
+    patch:
+      summary: Обновление профиля (имя, описание, аватар)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                description: { type: string, maxLength: 500 }
+                avatar_url: { type: string, maxLength: 512 }
+                avatar_media_id: { type: string, format: uuid }
+      responses:
+        '200': { description: Профиль обновлён }
+  /api/v1/settings/email:
+    patch:
+      summary: Смена email
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [new_email, current_password]
+              properties:
+                new_email: { type: string, format: email }
+                current_password: { type: string }
+      responses:
+        '200': { description: Email обновлён }
+  /api/v1/settings/password:
+    patch:
+      summary: Смена пароля (завершает остальные сессии)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 8, maxLength: 24 }
+      responses:
+        '200': { description: Пароль обновлён }
+  /api/v1/settings/2fa/totp/setup:
+    post:
+      summary: Генерация секрета и otpauth URL для TOTP
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Секрет и URL }
+  /api/v1/settings/2fa/enable:
+    post:
+      summary: Включение 2FA (email или totp)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method]
+              properties:
+                method: { type: string, enum: [email, totp] }
+                code: { type: string }
+      responses:
+        '200': { description: 2FA включена или отправлен код }
+  /api/v1/settings/2fa/disable:
+    post:
+      summary: Отключение 2FA
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        '200': { description: 2FA отключена }
+  /api/v1/settings/sessions:
+    get:
+      summary: Список активных сессий (IP, устройство, время)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Список сессий }
+    delete:
+      summary: Завершить все активные сессии (включая текущую)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Все сессии завершены }
+  /api/v1/settings/sessions/{id}:
+    delete:
+      summary: Завершить конкретную сессию
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/IDParam'
+      responses:
+        '200': { description: Сессия завершена }
+  /api/v1/settings/sessions/others:
+    delete:
+      summary: Завершить все остальные сессии
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Остальные сессии завершены }
+  /api/v1/settings/account:
+    delete:
+      summary: Удаление аккаунта
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        '200': { description: Аккаунт удалён }
+  /api/v1/authors:
+    get:
+      summary: Публичный список авторов с поиском по имени и пагинацией
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/SearchParam'
+        - $ref: '#/components/parameters/SortByParam'
+        - $ref: '#/components/parameters/SortDescParam'
+      responses:
+        '200': { description: Список авторов }
+  /api/v1/authors/{id}:
+    get:
+      summary: Публичный профиль автора
+      parameters:
+        - $ref: '#/components/parameters/IDParam'
+      responses:
+        '200': { description: Профиль автора }
+  /api/v1/admin/users:
+    get:
+      summary: Список всех пользователей (только Админ)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/SearchParam'
+        - $ref: '#/components/parameters/SortByParam'
+        - $ref: '#/components/parameters/SortDescParam'
+      responses:
+        '200': { description: Список пользователей }
+    post:
+      summary: Создать пользователя (только Админ)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name: { type: string }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8, maxLength: 24 }
+                role: { type: string, enum: [user, admin] }
+      responses:
+        '201': { description: Пользователь создан }
+  /api/v1/admin/users/{id}:
+    put:
+      summary: Обновить пользователя (только Админ)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/IDParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                email: { type: string, format: email }
+                description: { type: string }
+                role: { type: string, enum: [user, admin] }
+                is_block: { type: boolean }
+      responses:
+        '200': { description: Пользователь обновлён }
+    delete:
+      summary: Удалить пользователя (только Админ)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/IDParam'
+      responses:
+        '200': { description: Пользователь удалён }
+  /api/v1/admin/users/{id}/block:
+    patch:
+      summary: Заблокировать или разблокировать пользователя (только Админ)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/IDParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [is_block]
+              properties:
+                is_block: { type: boolean }
+      responses:
+        '200': { description: Статус обновлён }
