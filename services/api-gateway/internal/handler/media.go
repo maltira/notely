@@ -46,15 +46,19 @@ func (h *MediaHandler) Upload(c *gin.Context) {
 	if err := c.Request.ParseMultipartForm(maxUploadRequestBytes); err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
-			writeError(c, apperr.InvalidArgument(apperr.ReasonMediaTooLarge, "Размер файла превышает допустимый лимит (10 МБ)"))
+			writeError(c, apperr.PayloadTooLarge(apperr.ReasonMediaTooLarge, "Размер файла превышает допустимый лимит"))
 			return
 		}
 		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Ожидается multipart/form-data с полями file и purpose"))
 		return
 	}
-	if c.Request.MultipartForm != nil {
-		defer func() { _ = c.Request.MultipartForm.RemoveAll() }()
+	cleanupForm := func() {
+		if c.Request.MultipartForm != nil {
+			_ = c.Request.MultipartForm.RemoveAll()
+			c.Request.MultipartForm = nil
+		}
 	}
+	defer cleanupForm()
 
 	purposeStr := strings.ToLower(strings.TrimSpace(c.PostForm("purpose")))
 	var (
@@ -80,18 +84,23 @@ func (h *MediaHandler) Upload(c *gin.Context) {
 	}
 	defer file.Close()
 
+	if header.Size > maxBytes {
+		writeError(c, apperr.PayloadTooLarge(apperr.ReasonMediaTooLarge, fmt.Sprintf("Размер файла превышает допустимый лимит (%d МБ)", maxBytes/(1024*1024))))
+		return
+	}
+
 	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
 	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
-			writeError(c, apperr.InvalidArgument(apperr.ReasonMediaTooLarge, fmt.Sprintf("Размер файла превышает допустимый лимит (%d МБ)", maxBytes/(1024*1024))))
+			writeError(c, apperr.PayloadTooLarge(apperr.ReasonMediaTooLarge, fmt.Sprintf("Размер файла превышает допустимый лимит (%d МБ)", maxBytes/(1024*1024))))
 			return
 		}
 		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Не удалось прочитать загруженный файл"))
 		return
 	}
 	if int64(len(data)) > maxBytes {
-		writeError(c, apperr.InvalidArgument(apperr.ReasonMediaTooLarge, fmt.Sprintf("Размер файла превышает допустимый лимит (%d МБ)", maxBytes/(1024*1024))))
+		writeError(c, apperr.PayloadTooLarge(apperr.ReasonMediaTooLarge, fmt.Sprintf("Размер файла превышает допустимый лимит (%d МБ)", maxBytes/(1024*1024))))
 		return
 	}
 	if len(data) == 0 {
@@ -99,13 +108,18 @@ func (h *MediaHandler) Upload(c *gin.Context) {
 		return
 	}
 
+	filename := header.Filename
+	_ = file.Close()
+	// освобождаем multipart-буфер до gRPC-вызова, чтобы не держать две копии файла в RAM
+	cleanupForm()
+
 	ctx, cancel := grpcCtx(c, h.timeout)
 	defer cancel()
 
 	resp, err := h.media.UploadMedia(ctx, &mediav1.UploadMediaRequest{
 		OwnerId:  c.GetString(middleware.CtxUserID),
 		Purpose:  purpose,
-		Filename: header.Filename,
+		Filename: filename,
 		Content:  data,
 	})
 	if err != nil {

@@ -307,15 +307,30 @@ func (h *PublicationsHandler) CreatePublication(c *gin.Context) {
 
 	pub := resp.GetPublication()
 	if h.mediaInternal != nil && len(pub.GetMediaIds()) > 0 {
-		if _, err := h.mediaInternal.AttachMedia(ctx, &mediav1.AttachMediaRequest{
-			OwnerId:  pub.GetUserId(),
-			EntityId: pub.GetId(),
-			MediaIds: pub.GetMediaIds(),
-		}); err != nil {
-			logger.FromContext(ctx, h.log).Warn("failed to attach publication media",
-				slog.String("publication_id", pub.GetId()),
-				slog.String("error", err.Error()),
-			)
+		mediaCtx, mediaCancel := grpcCtx(c, h.timeout)
+		_, attachErr := h.mediaInternal.AttachMedia(mediaCtx, &mediav1.AttachMediaRequest{
+			OwnerId:       pub.GetUserId(),
+			EntityOwnerId: pub.GetUserId(),
+			EntityId:      pub.GetId(),
+			Purpose:       mediav1.MediaPurpose_MEDIA_PURPOSE_PUBLICATION,
+			MediaIds:      pub.GetMediaIds(),
+		})
+		mediaCancel()
+		if attachErr != nil {
+			// компенсируем создание публикации при невалидных или чужих media_ids
+			delCtx, delCancel := grpcCtx(c, h.timeout)
+			if _, delErr := h.pubs.DeletePublication(delCtx, &publicationv1.DeletePublicationRequest{
+				Id:      pub.GetId(),
+				ActorId: pub.GetUserId(),
+			}); delErr != nil {
+				logger.FromContext(delCtx, h.log).Error("failed to compensate publication after attach media error",
+					slog.String("publication_id", pub.GetId()),
+					slog.String("error", delErr.Error()),
+				)
+			}
+			delCancel()
+			writeError(c, attachErr)
+			return
 		}
 	}
 
@@ -379,39 +394,34 @@ func (h *PublicationsHandler) UpdatePublication(c *gin.Context) {
 	actorID := c.GetString(middleware.CtxUserID)
 	if h.mediaInternal != nil {
 		if req.MediaIDs != nil && len(pub.GetMediaIds()) > 0 {
-			if _, err := h.mediaInternal.AttachMedia(ctx, &mediav1.AttachMediaRequest{
-				OwnerId:  actorID,
-				EntityId: pub.GetId(),
-				MediaIds: pub.GetMediaIds(),
-			}); err != nil {
-				logger.FromContext(ctx, h.log).Warn("failed to attach updated publication media",
-					slog.String("publication_id", pub.GetId()),
-					slog.String("error", err.Error()),
-				)
+			attachCtx, attachCancel := grpcCtx(c, h.timeout)
+			_, attachErr := h.mediaInternal.AttachMedia(attachCtx, &mediav1.AttachMediaRequest{
+				OwnerId:       actorID,
+				EntityOwnerId: pub.GetUserId(),
+				EntityId:      pub.GetId(),
+				Purpose:       mediav1.MediaPurpose_MEDIA_PURPOSE_PUBLICATION,
+				MediaIds:      pub.GetMediaIds(),
+			})
+			attachCancel()
+			if attachErr != nil {
+				writeError(c, attachErr)
+				return
 			}
 		}
 		if detached := resp.GetDetachedMediaIds(); len(detached) > 0 {
-			if _, err := h.mediaInternal.DetachMedia(ctx, &mediav1.DetachMediaRequest{
+			detachCtx, detachCancel := grpcCtx(c, h.timeout)
+			if _, err := h.mediaInternal.DetachMedia(detachCtx, &mediav1.DetachMediaRequest{
 				OwnerId:  pub.GetUserId(),
+				EntityId: pub.GetId(),
+				Purpose:  mediav1.MediaPurpose_MEDIA_PURPOSE_PUBLICATION,
 				MediaIds: detached,
 			}); err != nil {
-				logger.FromContext(ctx, h.log).Warn("failed to detach removed publication media",
+				logger.FromContext(detachCtx, h.log).Warn("failed to detach removed publication media",
 					slog.String("publication_id", pub.GetId()),
 					slog.String("error", err.Error()),
 				)
 			}
-			// если публикацию редактировал админ и удалял ранее загруженные им же файлы
-			if actorID != "" && actorID != pub.GetUserId() {
-				if _, err := h.mediaInternal.DetachMedia(ctx, &mediav1.DetachMediaRequest{
-					OwnerId:  actorID,
-					MediaIds: detached,
-				}); err != nil {
-					logger.FromContext(ctx, h.log).Warn("failed to detach actor publication media",
-						slog.String("publication_id", pub.GetId()),
-						slog.String("error", err.Error()),
-					)
-				}
-			}
+			detachCancel()
 		}
 	}
 	items := h.enrichPublications(ctx, []*publicationv1.Publication{pub}, actorID, false)

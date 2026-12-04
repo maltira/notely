@@ -54,9 +54,9 @@ server {
         proxy_pass $gateway_upstream;
     }
 
-    # загрузка аватаров и картинок постов: отдельный лимит тела и частоты
+    # загрузка аватаров и картинок постов: отдельный лимит тела (10 МБ файл + multipart overhead) и частоты
     location = /api/v1/media/upload {
-        client_max_body_size 10m;
+        client_max_body_size 11m;
         limit_req zone=upload_ip burst=5 nodelay;
         limit_req zone=api_ip burst=20 nodelay;
         include /etc/nginx/notely/proxy_params.conf;

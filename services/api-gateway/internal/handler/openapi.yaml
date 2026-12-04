@@ -492,7 +492,7 @@ paths:
         '200': { description: Подписчики }
   /api/v1/media/upload:
     post:
-      summary: Загрузить изображение (аватар до 5 МБ или картинка поста до 10 МБ, конвертируется в WebP)
+      summary: Загрузить изображение (аватар до 5 МБ или картинка поста до 10 МБ, конвертируется в lossy WebP)
       security: [{ BearerAuth: [] }]
       requestBody:
         required: true
@@ -509,7 +509,41 @@ paths:
                   type: string
                   format: binary
       responses:
-        '201': { description: Файл загружен и сконвертирован в WebP }
+        '201':
+          description: Файл загружен и сконвертирован в WebP
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  media:
+                    type: object
+                    properties:
+                      id: { type: string, format: uuid }
+                      url: { type: string }
+                      mime_type: { type: string, example: image/webp }
+                      size_bytes: { type: integer }
+                      purpose: { type: string, enum: [avatar, publication] }
+        '400':
+          description: Некорректный формат изображения или поля запроса
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '401':
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '413':
+          description: Превышен допустимый размер или разрешение файла
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429':
+          description: Превышен лимит загрузок
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /api/v1/admin/users:
     get:
       summary: Список всех пользователей (только Админ)

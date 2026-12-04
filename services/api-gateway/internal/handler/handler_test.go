@@ -282,6 +282,8 @@ type fakePubClient struct {
 	publicationv1.PublicationServiceClient
 	lastCreate    *publicationv1.CreatePublicationRequest
 	lastAuthorIDs []string
+	deletedIDs    []string
+	updateResp    *publicationv1.UpdatePublicationResponse
 }
 
 func (f *fakePubClient) CreatePublication(_ context.Context, req *publicationv1.CreatePublicationRequest, _ ...grpc.CallOption) (*publicationv1.CreatePublicationResponse, error) {
@@ -292,8 +294,18 @@ func (f *fakePubClient) CreatePublication(_ context.Context, req *publicationv1.
 			UserId:      req.GetUserId(),
 			Title:       req.GetTitle(),
 			ContentJson: req.GetContentJson(),
+			MediaIds:    req.GetMediaIds(),
 		},
 	}, nil
+}
+
+func (f *fakePubClient) UpdatePublication(_ context.Context, _ *publicationv1.UpdatePublicationRequest, _ ...grpc.CallOption) (*publicationv1.UpdatePublicationResponse, error) {
+	return f.updateResp, nil
+}
+
+func (f *fakePubClient) DeletePublication(_ context.Context, req *publicationv1.DeletePublicationRequest, _ ...grpc.CallOption) (*publicationv1.DeletePublicationResponse, error) {
+	f.deletedIDs = append(f.deletedIDs, req.GetId())
+	return &publicationv1.DeletePublicationResponse{}, nil
 }
 
 func (f *fakePubClient) ListPublicationsByAuthors(_ context.Context, req *publicationv1.ListPublicationsByAuthorsRequest, _ ...grpc.CallOption) (*publicationv1.ListPublicationsByAuthorsResponse, error) {
@@ -449,13 +461,25 @@ func (f *fakeMediaClient) UploadMedia(_ context.Context, req *mediav1.UploadMedi
 
 type fakeMediaInternalClient struct {
 	mediav1.MediaInternalServiceClient
-	attached []*mediav1.AttachMediaRequest
-	detached []*mediav1.DetachMediaRequest
+	attached  []*mediav1.AttachMediaRequest
+	detached  []*mediav1.DetachMediaRequest
+	attachErr error
 }
 
 func (f *fakeMediaInternalClient) AttachMedia(_ context.Context, req *mediav1.AttachMediaRequest, _ ...grpc.CallOption) (*mediav1.AttachMediaResponse, error) {
 	f.attached = append(f.attached, req)
-	return &mediav1.AttachMediaResponse{}, nil
+	if f.attachErr != nil {
+		return nil, f.attachErr
+	}
+	urls := make(map[string]string, len(req.GetMediaIds()))
+	bucket := "publications"
+	if req.GetPurpose() == mediav1.MediaPurpose_MEDIA_PURPOSE_AVATAR {
+		bucket = "avatars"
+	}
+	for _, mid := range req.GetMediaIds() {
+		urls[mid] = "/media/" + bucket + "/" + req.GetOwnerId() + "/" + mid + ".webp"
+	}
+	return &mediav1.AttachMediaResponse{Urls: urls}, nil
 }
 
 func (f *fakeMediaInternalClient) DetachMedia(_ context.Context, req *mediav1.DetachMediaRequest, _ ...grpc.CallOption) (*mediav1.DetachMediaResponse, error) {
@@ -463,18 +487,24 @@ func (f *fakeMediaInternalClient) DetachMedia(_ context.Context, req *mediav1.De
 	return &mediav1.DetachMediaResponse{}, nil
 }
 
-func TestMediaUploadAndProfileAttachDetach(t *testing.T) {
+func TestMediaUploadAndProfileAndPublicationAttachDetach(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	userID := uuid.NewString()
+	authorID := uuid.NewString()
+	pubID := uuid.NewString()
 	oldAvatarID := uuid.NewString()
 	newAvatarID := uuid.NewString()
+	keepPicID := uuid.NewString()
+	removedPicID := uuid.NewString()
 
 	mediaCli := &fakeMediaClient{}
 	mediaInt := &fakeMediaInternalClient{}
 	mediaH := NewMediaHandler(mediaCli, time.Second)
 
+	var gotProfileAvatarURL string
 	idCli := &fakeIdentityClient{
 		updateProfileFn: func(req *identityv1.UpdateProfileRequest) (*identityv1.UpdateProfileResponse, error) {
+			gotProfileAvatarURL = req.GetAvatarUrl()
 			return &identityv1.UpdateProfileResponse{
 				User:                  &identityv1.User{Id: req.GetUserId(), Name: "Updated"},
 				PreviousAvatarMediaId: &oldAvatarID,
@@ -483,13 +513,29 @@ func TestMediaUploadAndProfileAttachDetach(t *testing.T) {
 	}
 	settingsH := NewSettingsHandler(idCli, mediaInt, time.Second, "development", nil)
 
+	pubCli := &fakePubClient{
+		updateResp: &publicationv1.UpdatePublicationResponse{
+			Publication: &publicationv1.Publication{
+				Id:       pubID,
+				UserId:   authorID,
+				Title:    "Edited",
+				MediaIds: []string{keepPicID},
+			},
+			DetachedMediaIds: []string{removedPicID},
+		},
+	}
+	pubsH := NewPublicationsHandler(pubCli, nil, nil, mediaInt, time.Second, nil)
+
 	r := gin.New()
 	r.Use(middleware.RequestID(), func(c *gin.Context) {
 		c.Set(middleware.CtxUserID, userID)
+		c.Set(middleware.CtxRole, "admin")
 		c.Next()
 	})
 	r.POST("/media/upload", mediaH.Upload)
 	r.PATCH("/settings/profile", settingsH.UpdateProfile)
+	r.POST("/publications", pubsH.CreatePublication)
+	r.PATCH("/publications/:id", pubsH.UpdatePublication)
 
 	// 1. Загрузка валидного multipart с purpose=avatar -> 201
 	var body bytes.Buffer
@@ -513,7 +559,22 @@ func TestMediaUploadAndProfileAttachDetach(t *testing.T) {
 		t.Fatalf("unexpected upload gRPC req: %+v", mediaCli.lastUpload)
 	}
 
-	// 2. Некорректный purpose -> 400
+	// 2. Превышение лимита аватара (>5 МБ) -> 413 MEDIA_TOO_LARGE
+	var bigBody bytes.Buffer
+	mwBig := multipart.NewWriter(&bigBody)
+	_ = mwBig.WriteField("purpose", "avatar")
+	bigPart, _ := mwBig.CreateFormFile("file", "big.png")
+	_, _ = bigPart.Write(make([]byte, maxAvatarUploadBytes+10))
+	_ = mwBig.Close()
+	reqBig := httptest.NewRequest(http.MethodPost, "/media/upload", &bigBody)
+	reqBig.Header.Set("Content-Type", mwBig.FormDataContentType())
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, reqBig)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized avatar upload = %d, want 413 (%s)", rec.Code, rec.Body.String())
+	}
+
+	// 3. Некорректный purpose -> 400
 	var badBody bytes.Buffer
 	mw2 := multipart.NewWriter(&badBody)
 	_ = mw2.WriteField("purpose", "unknown")
@@ -526,16 +587,62 @@ func TestMediaUploadAndProfileAttachDetach(t *testing.T) {
 		t.Fatalf("invalid purpose status = %d, want 400", rec.Code)
 	}
 
-	// 3. Обновление профиля с новым avatar_media_id вызывает AttachMedia + DetachMedia старого аватара
+	// 4. Подмена /media/... avatar_url без avatar_media_id -> 400
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/settings/profile", bytes.NewBufferString(`{"avatar_url":"/media/avatars/victim/x.webp"}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("spoofed /media avatar_url without id = %d, want 400", rec.Code)
+	}
+
+	// 5. Несовпадающий avatar_url при переданном avatar_media_id -> 400
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/settings/profile", bytes.NewBufferString(`{"avatar_url":"/media/avatars/victim/x.webp","avatar_media_id":"`+newAvatarID+`"}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("mismatched avatar_url = %d, want 400", rec.Code)
+	}
+
+	// 6. Валидное обновление профиля автоподставляет каноничный avatar_url и отвязывает старый аватар по entity_id + purpose
+	mediaInt.attached = nil
+	mediaInt.detached = nil
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/settings/profile", bytes.NewBufferString(`{"avatar_media_id":"`+strings.ToUpper(newAvatarID)+`"}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update profile status = %d, want 200 (%s)", rec.Code, rec.Body.String())
 	}
-	if len(mediaInt.attached) != 1 || mediaInt.attached[0].GetMediaIds()[0] != newAvatarID {
-		t.Fatalf("expected AttachMedia(%s), got %+v", newAvatarID, mediaInt.attached)
+	wantURL := "/media/avatars/" + userID + "/" + newAvatarID + ".webp"
+	if gotProfileAvatarURL != wantURL {
+		t.Fatalf("canonical avatar_url = %q, want %q", gotProfileAvatarURL, wantURL)
 	}
-	if len(mediaInt.detached) != 1 || mediaInt.detached[0].GetMediaIds()[0] != oldAvatarID {
-		t.Fatalf("expected DetachMedia(%s), got %+v", oldAvatarID, mediaInt.detached)
+	if len(mediaInt.attached) != 1 || mediaInt.attached[0].GetPurpose() != mediav1.MediaPurpose_MEDIA_PURPOSE_AVATAR {
+		t.Fatalf("expected AttachMedia(AVATAR), got %+v", mediaInt.attached)
+	}
+	if len(mediaInt.detached) != 1 || mediaInt.detached[0].GetEntityId() != userID || mediaInt.detached[0].GetPurpose() != mediav1.MediaPurpose_MEDIA_PURPOSE_AVATAR || mediaInt.detached[0].GetMediaIds()[0] != oldAvatarID {
+		t.Fatalf("expected DetachMedia(AVATAR, entity=%s, id=%s), got %+v", userID, oldAvatarID, mediaInt.detached)
+	}
+
+	// 7. UpdatePublication админом передаёт EntityOwnerId=authorID в AttachMedia и EntityId=pubID + Purpose=PUBLICATION в DetachMedia
+	mediaInt.attached = nil
+	mediaInt.detached = nil
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/publications/"+pubID, bytes.NewBufferString(`{"media_ids":["`+keepPicID+`"]}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update publication = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	if len(mediaInt.attached) != 1 || mediaInt.attached[0].GetOwnerId() != userID || mediaInt.attached[0].GetEntityOwnerId() != authorID || mediaInt.attached[0].GetPurpose() != mediav1.MediaPurpose_MEDIA_PURPOSE_PUBLICATION {
+		t.Fatalf("unexpected admin AttachMedia: %+v", mediaInt.attached)
+	}
+	if len(mediaInt.detached) != 1 || mediaInt.detached[0].GetOwnerId() != authorID || mediaInt.detached[0].GetEntityId() != pubID || mediaInt.detached[0].GetPurpose() != mediav1.MediaPurpose_MEDIA_PURPOSE_PUBLICATION {
+		t.Fatalf("unexpected admin DetachMedia: %+v", mediaInt.detached)
+	}
+
+	// 8. CreatePublication компенсирует (удаляет) пост при ошибке AttachMedia
+	mediaInt.attachErr = status.Error(codes.InvalidArgument, "foreign media")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/publications", bytes.NewBufferString(`{"title":"Пост","content":{"type":"doc","content":[]},"media_ids":["`+keepPicID+`"]}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("create pub with rejected media = %d, want 400", rec.Code)
+	}
+	if len(pubCli.deletedIDs) != 1 {
+		t.Fatalf("expected compensation DeletePublication, deletedIDs=%v", pubCli.deletedIDs)
 	}
 }

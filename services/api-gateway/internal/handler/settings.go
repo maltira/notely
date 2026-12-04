@@ -76,7 +76,47 @@ func (h *SettingsHandler) UpdateProfile(c *gin.Context) {
 		req.AvatarMediaID = &newAvatarMediaID
 	}
 
+	// запрещаем подставлять управляемый /media/... URL без соответствующего avatar_media_id
+	if req.AvatarURL != nil {
+		trimmedURL := strings.TrimSpace(*req.AvatarURL)
+		if trimmedURL == "" && newAvatarMediaID != "" {
+			writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Нельзя указать avatar_media_id при очистке avatar_url"))
+			return
+		}
+		if strings.HasPrefix(trimmedURL, "/media/") && newAvatarMediaID == "" {
+			writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Для загруженного аватара необходимо указать avatar_media_id"))
+			return
+		}
+	}
+
 	userID := c.GetString(middleware.CtxUserID)
+	// привязываем и проверяем новый аватар ДО сохранения в identity-service, чтобы отсечь чужой/неверный purpose и сверить URL
+	if newAvatarMediaID != "" && h.mediaInternal != nil {
+		attachCtx, attachCancel := grpcCtx(c, h.timeout)
+		attachResp, err := h.mediaInternal.AttachMedia(attachCtx, &mediav1.AttachMediaRequest{
+			OwnerId:       userID,
+			EntityOwnerId: userID,
+			EntityId:      userID,
+			Purpose:       mediav1.MediaPurpose_MEDIA_PURPOSE_AVATAR,
+			MediaIds:      []string{newAvatarMediaID},
+		})
+		attachCancel()
+		if err != nil {
+			writeError(c, err)
+			return
+		}
+		canonicalURL := attachResp.GetUrls()[newAvatarMediaID]
+		if canonicalURL == "" {
+			writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Медиафайл аватара недоступен"))
+			return
+		}
+		if req.AvatarURL != nil && strings.TrimSpace(*req.AvatarURL) != canonicalURL {
+			writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "avatar_url не соответствует указанному avatar_media_id"))
+			return
+		}
+		req.AvatarURL = &canonicalURL
+	}
+
 	ctx, cancel := grpcCtx(c, h.timeout)
 	defer cancel()
 
@@ -92,30 +132,20 @@ func (h *SettingsHandler) UpdateProfile(c *gin.Context) {
 		return
 	}
 
-	if h.mediaInternal != nil {
-		if newAvatarMediaID != "" {
-			if _, err := h.mediaInternal.AttachMedia(ctx, &mediav1.AttachMediaRequest{
-				OwnerId:  userID,
-				EntityId: userID,
-				MediaIds: []string{newAvatarMediaID},
-			}); err != nil {
-				logger.FromContext(ctx, h.log).Warn("failed to attach avatar media",
-					slog.String("media_id", newAvatarMediaID),
-					slog.String("error", err.Error()),
-				)
-			}
+	if prev := resp.GetPreviousAvatarMediaId(); prev != "" && prev != newAvatarMediaID && h.mediaInternal != nil {
+		detachCtx, detachCancel := grpcCtx(c, h.timeout)
+		if _, err := h.mediaInternal.DetachMedia(detachCtx, &mediav1.DetachMediaRequest{
+			OwnerId:  userID,
+			EntityId: userID,
+			Purpose:  mediav1.MediaPurpose_MEDIA_PURPOSE_AVATAR,
+			MediaIds: []string{prev},
+		}); err != nil {
+			logger.FromContext(detachCtx, h.log).Warn("failed to detach previous avatar media",
+				slog.String("media_id", prev),
+				slog.String("error", err.Error()),
+			)
 		}
-		if prev := resp.GetPreviousAvatarMediaId(); prev != "" && prev != newAvatarMediaID {
-			if _, err := h.mediaInternal.DetachMedia(ctx, &mediav1.DetachMediaRequest{
-				OwnerId:  userID,
-				MediaIds: []string{prev},
-			}); err != nil {
-				logger.FromContext(ctx, h.log).Warn("failed to detach previous avatar media",
-					slog.String("media_id", prev),
-					slog.String("error", err.Error()),
-				)
-			}
-		}
+		detachCancel()
 	}
 	c.JSON(http.StatusOK, gin.H{"user": mapUser(resp.GetUser(), true)})
 }
