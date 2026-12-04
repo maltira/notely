@@ -490,6 +490,26 @@ paths:
         - $ref: '#/components/parameters/LimitParam'
       responses:
         '200': { description: Подписчики }
+  /api/v1/media/upload:
+    post:
+      summary: Загрузить изображение (аватар до 5 МБ или картинка поста до 10 МБ, конвертируется в WebP)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, purpose]
+              properties:
+                purpose:
+                  type: string
+                  enum: [avatar, publication]
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201': { description: Файл загружен и сконвертирован в WebP }
   /api/v1/admin/users:
     get:
       summary: Список всех пользователей (только Админ)

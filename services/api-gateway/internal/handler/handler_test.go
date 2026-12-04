@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/maltira/notely/pkg/apperr"
 	identityv1 "github.com/maltira/notely/proto/gen/go/identity/v1"
+	mediav1 "github.com/maltira/notely/proto/gen/go/media/v1"
 	publicationv1 "github.com/maltira/notely/proto/gen/go/publication/v1"
 	subscriptionv1 "github.com/maltira/notely/proto/gen/go/subscription/v1"
 	"github.com/maltira/notely/services/api-gateway/internal/middleware"
@@ -24,10 +26,18 @@ import (
 
 type fakeIdentityClient struct {
 	identityv1.IdentityServiceClient
-	refreshErr   error
-	blockResp    *identityv1.AdminSetUserBlockResponse
-	enable2FAFn  func(req *identityv1.EnableTwoFactorRequest) error
-	disable2FAFn func(req *identityv1.DisableTwoFactorRequest) (*identityv1.DisableTwoFactorResponse, error)
+	refreshErr      error
+	blockResp       *identityv1.AdminSetUserBlockResponse
+	enable2FAFn     func(req *identityv1.EnableTwoFactorRequest) error
+	disable2FAFn    func(req *identityv1.DisableTwoFactorRequest) (*identityv1.DisableTwoFactorResponse, error)
+	updateProfileFn func(req *identityv1.UpdateProfileRequest) (*identityv1.UpdateProfileResponse, error)
+}
+
+func (f *fakeIdentityClient) UpdateProfile(_ context.Context, req *identityv1.UpdateProfileRequest, _ ...grpc.CallOption) (*identityv1.UpdateProfileResponse, error) {
+	if f.updateProfileFn != nil {
+		return f.updateProfileFn(req)
+	}
+	return &identityv1.UpdateProfileResponse{User: &identityv1.User{Id: req.GetUserId(), Name: "User"}}, nil
 }
 
 func (f *fakeIdentityClient) Refresh(_ context.Context, _ *identityv1.RefreshRequest, _ ...grpc.CallOption) (*identityv1.RefreshResponse, error) {
@@ -220,7 +230,7 @@ func TestSettingsUUIDAndTwoFactorHandlers(t *testing.T) {
 			return &identityv1.DisableTwoFactorResponse{CodeSent: false}, nil
 		},
 	}
-	h := NewSettingsHandler(client, time.Second, "development")
+	h := NewSettingsHandler(client, nil, time.Second, "development", nil)
 	r := gin.New()
 	r.Use(middleware.RequestID(), func(c *gin.Context) {
 		c.Set(middleware.CtxUserID, uuid.NewString())
@@ -348,7 +358,7 @@ func TestPublicationsAndSubscriptionsGatewayHandlers(t *testing.T) {
 			a1: {TargetIds: []string{a2}, NextCursor: "", HasMore: false},
 		},
 	}
-	pubH := NewPublicationsHandler(pubCli, subInternal, nil, time.Second, nil)
+	pubH := NewPublicationsHandler(pubCli, subInternal, nil, nil, time.Second, nil)
 
 	subCli := &fakeSubClient{}
 	subHMissing := NewSubscriptionsHandler(subCli, &fakeIDInternal{access: &identityv1.CheckUserAccessResponse{Exists: false}}, time.Second, nil)
@@ -416,5 +426,116 @@ func TestPublicationsAndSubscriptionsGatewayHandlers(t *testing.T) {
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/subscriptions/"+targetID, nil))
 	if rec.Code != http.StatusOK || !subCli.subscribed {
 		t.Fatalf("valid subscribe = %d subscribed=%v", rec.Code, subCli.subscribed)
+	}
+}
+
+type fakeMediaClient struct {
+	mediav1.MediaServiceClient
+	lastUpload *mediav1.UploadMediaRequest
+}
+
+func (f *fakeMediaClient) UploadMedia(_ context.Context, req *mediav1.UploadMediaRequest, _ ...grpc.CallOption) (*mediav1.UploadMediaResponse, error) {
+	f.lastUpload = req
+	return &mediav1.UploadMediaResponse{
+		File: &mediav1.MediaFile{
+			Id:        uuid.NewString(),
+			Url:       "/media/avatars/" + req.GetOwnerId() + "/test.webp",
+			MimeType:  "image/webp",
+			SizeBytes: int64(len(req.GetContent())),
+			Purpose:   req.GetPurpose(),
+		},
+	}, nil
+}
+
+type fakeMediaInternalClient struct {
+	mediav1.MediaInternalServiceClient
+	attached []*mediav1.AttachMediaRequest
+	detached []*mediav1.DetachMediaRequest
+}
+
+func (f *fakeMediaInternalClient) AttachMedia(_ context.Context, req *mediav1.AttachMediaRequest, _ ...grpc.CallOption) (*mediav1.AttachMediaResponse, error) {
+	f.attached = append(f.attached, req)
+	return &mediav1.AttachMediaResponse{}, nil
+}
+
+func (f *fakeMediaInternalClient) DetachMedia(_ context.Context, req *mediav1.DetachMediaRequest, _ ...grpc.CallOption) (*mediav1.DetachMediaResponse, error) {
+	f.detached = append(f.detached, req)
+	return &mediav1.DetachMediaResponse{}, nil
+}
+
+func TestMediaUploadAndProfileAttachDetach(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	userID := uuid.NewString()
+	oldAvatarID := uuid.NewString()
+	newAvatarID := uuid.NewString()
+
+	mediaCli := &fakeMediaClient{}
+	mediaInt := &fakeMediaInternalClient{}
+	mediaH := NewMediaHandler(mediaCli, time.Second)
+
+	idCli := &fakeIdentityClient{
+		updateProfileFn: func(req *identityv1.UpdateProfileRequest) (*identityv1.UpdateProfileResponse, error) {
+			return &identityv1.UpdateProfileResponse{
+				User:                  &identityv1.User{Id: req.GetUserId(), Name: "Updated"},
+				PreviousAvatarMediaId: &oldAvatarID,
+			}, nil
+		},
+	}
+	settingsH := NewSettingsHandler(idCli, mediaInt, time.Second, "development", nil)
+
+	r := gin.New()
+	r.Use(middleware.RequestID(), func(c *gin.Context) {
+		c.Set(middleware.CtxUserID, userID)
+		c.Next()
+	})
+	r.POST("/media/upload", mediaH.Upload)
+	r.PATCH("/settings/profile", settingsH.UpdateProfile)
+
+	// 1. Загрузка валидного multipart с purpose=avatar -> 201
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	_ = mw.WriteField("purpose", "avatar")
+	part, err := mw.CreateFormFile("file", "pic.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write([]byte("fake-image-bytes"))
+	_ = mw.Close()
+
+	req := httptest.NewRequest(http.MethodPost, "/media/upload", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("upload status = %d, want 201 (%s)", rec.Code, rec.Body.String())
+	}
+	if mediaCli.lastUpload == nil || mediaCli.lastUpload.GetOwnerId() != userID || mediaCli.lastUpload.GetPurpose() != mediav1.MediaPurpose_MEDIA_PURPOSE_AVATAR {
+		t.Fatalf("unexpected upload gRPC req: %+v", mediaCli.lastUpload)
+	}
+
+	// 2. Некорректный purpose -> 400
+	var badBody bytes.Buffer
+	mw2 := multipart.NewWriter(&badBody)
+	_ = mw2.WriteField("purpose", "unknown")
+	_ = mw2.Close()
+	req2 := httptest.NewRequest(http.MethodPost, "/media/upload", &badBody)
+	req2.Header.Set("Content-Type", mw2.FormDataContentType())
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req2)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid purpose status = %d, want 400", rec.Code)
+	}
+
+	// 3. Обновление профиля с новым avatar_media_id вызывает AttachMedia + DetachMedia старого аватара
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/settings/profile", bytes.NewBufferString(`{"avatar_media_id":"`+strings.ToUpper(newAvatarID)+`"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update profile status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	if len(mediaInt.attached) != 1 || mediaInt.attached[0].GetMediaIds()[0] != newAvatarID {
+		t.Fatalf("expected AttachMedia(%s), got %+v", newAvatarID, mediaInt.attached)
+	}
+	if len(mediaInt.detached) != 1 || mediaInt.detached[0].GetMediaIds()[0] != oldAvatarID {
+		t.Fatalf("expected DetachMedia(%s), got %+v", oldAvatarID, mediaInt.detached)
 	}
 }
