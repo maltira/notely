@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,24 +80,42 @@ func (m *memSubRepo) GetStats(_ context.Context, userID string) (domain.Stats, e
 	return st, nil
 }
 
-func (m *memSubRepo) GetFollowingIDs(_ context.Context, userID string) ([]string, error) {
-	var ids []string
+func (m *memSubRepo) GetFollowingIDs(_ context.Context, userID, cursor string, limit int) ([]string, string, bool, error) {
+	var all []string
 	for _, s := range m.items {
-		if s.UserID == userID {
-			ids = append(ids, s.TargetID)
+		if s.UserID == userID && (cursor == "" || s.TargetID > cursor) {
+			all = append(all, s.TargetID)
 		}
 	}
-	return ids, nil
+	sort.Strings(all)
+	hasMore := len(all) > limit
+	if hasMore {
+		all = all[:limit]
+	}
+	var next string
+	if hasMore && len(all) > 0 {
+		next = all[len(all)-1]
+	}
+	return all, next, hasMore, nil
 }
 
-func (m *memSubRepo) GetSubscriberIDs(_ context.Context, authorID string) ([]string, error) {
-	var ids []string
+func (m *memSubRepo) GetSubscriberIDs(_ context.Context, authorID, cursor string, limit int) ([]string, string, bool, error) {
+	var all []string
 	for _, s := range m.items {
-		if s.TargetID == authorID {
-			ids = append(ids, s.UserID)
+		if s.TargetID == authorID && (cursor == "" || s.UserID > cursor) {
+			all = append(all, s.UserID)
 		}
 	}
-	return ids, nil
+	sort.Strings(all)
+	hasMore := len(all) > limit
+	if hasMore {
+		all = all[:limit]
+	}
+	var next string
+	if hasMore && len(all) > 0 {
+		next = all[len(all)-1]
+	}
+	return all, next, hasMore, nil
 }
 
 func (m *memSubRepo) DeleteByUserID(_ context.Context, userID string) error {
@@ -127,11 +147,14 @@ func TestSubscriptionLifecycleAndValidation(t *testing.T) {
 	u2 := uuid.NewString()
 	u3 := uuid.NewString()
 
-	// 1. Запрет самоподписки -> 400
-	if err := svc.Subscribe(ctx, u1, u1); err == nil {
+	// 1. Запрет самоподписки (включая UUID в верхнем регистре) -> 400 SELF_SUBSCRIBE
+	if err := svc.Subscribe(ctx, u1, strings.ToUpper(u1)); err == nil {
 		t.Fatal("expected error on self-subscribe")
-	} else if apperr.FromGRPC(apperr.ToGRPC(err)).HTTPStatus != 400 {
-		t.Fatalf("expected 400, got %d", apperr.FromGRPC(apperr.ToGRPC(err)).HTTPStatus)
+	} else {
+		appErr := apperr.FromGRPC(apperr.ToGRPC(err))
+		if appErr.HTTPStatus != 400 || appErr.Reason != apperr.ReasonSelfSubscribe {
+			t.Fatalf("expected 400 SELF_SUBSCRIBE, got %d %s", appErr.HTTPStatus, appErr.Reason)
+		}
 	}
 
 	// 2. Невалидный UUID -> 400
@@ -163,8 +186,24 @@ func TestSubscriptionLifecycleAndValidation(t *testing.T) {
 		t.Fatalf("unexpected stats for u2: %+v err=%v", st2, err)
 	}
 
-	// 5. Каскадная очистка по user.deleted
-	if err := svc.HandleUserDeleted(ctx, u1); err != nil {
+	// 5. Keyset-пагинация GetFollowingIDs и GetSubscriberIDs
+	if err := svc.Subscribe(ctx, u1, u3); err != nil {
+		t.Fatalf("Subscribe u1->u3 failed: %v", err)
+	}
+	page1, cursor1, hasMore1, err := svc.GetFollowingIDs(ctx, u1, "", 1)
+	if err != nil || len(page1) != 1 || !hasMore1 || cursor1 == "" {
+		t.Fatalf("page1 unexpected: ids=%v cursor=%q hasMore=%v err=%v", page1, cursor1, hasMore1, err)
+	}
+	page2, cursor2, hasMore2, err := svc.GetFollowingIDs(ctx, u1, cursor1, 1)
+	if err != nil || len(page2) != 1 || hasMore2 || cursor2 != "" || page2[0] == page1[0] {
+		t.Fatalf("page2 unexpected: ids=%v cursor=%q hasMore=%v err=%v", page2, cursor2, hasMore2, err)
+	}
+	if _, _, _, err := svc.GetSubscriberIDs(ctx, u2, "bad-cursor", 10); err == nil {
+		t.Fatal("expected error on invalid cursor")
+	}
+
+	// 6. Каскадная очистка по user.deleted
+	if err := svc.HandleUserDeleted(ctx, strings.ToUpper(u1)); err != nil {
 		t.Fatal(err)
 	}
 	st2, _ = svc.GetStats(ctx, u2)

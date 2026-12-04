@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/maltira/notely/services/subscription-service/internal/domain"
 )
@@ -151,40 +152,106 @@ func (r *PostgresRepo) GetStats(ctx context.Context, userID string) (domain.Stat
 	return st, nil
 }
 
-func (r *PostgresRepo) GetFollowingIDs(ctx context.Context, userID string) ([]string, error) {
-	rows, err := r.pool.Query(ctx, `SELECT target_id FROM subscriptions WHERE user_id = $1 ORDER BY created_at DESC`, userID)
+func (r *PostgresRepo) GetFollowingIDs(ctx context.Context, userID, cursor string, limit int) ([]string, string, bool, error) {
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if cursor != "" {
+		rows, err = r.pool.Query(ctx, `
+			SELECT target_id
+			FROM subscriptions
+			WHERE user_id = $1 AND target_id > $2::uuid
+			ORDER BY target_id ASC
+			LIMIT $3`,
+			userID, cursor, limit+1,
+		)
+	} else {
+		rows, err = r.pool.Query(ctx, `
+			SELECT target_id
+			FROM subscriptions
+			WHERE user_id = $1
+			ORDER BY target_id ASC
+			LIMIT $2`,
+			userID, limit+1,
+		)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("get following ids: %w", err)
+		return nil, "", false, fmt.Errorf("get following ids: %w", err)
 	}
 	defer rows.Close()
 
-	var ids []string
+	ids := make([]string, 0, limit)
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan following id: %w", err)
+			return nil, "", false, fmt.Errorf("scan following id: %w", err)
 		}
 		ids = append(ids, id)
 	}
-	return ids, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, "", false, err
+	}
+	hasMore := len(ids) > limit
+	if hasMore {
+		ids = ids[:limit]
+	}
+	var nextCursor string
+	if hasMore && len(ids) > 0 {
+		nextCursor = ids[len(ids)-1]
+	}
+	return ids, nextCursor, hasMore, nil
 }
 
-func (r *PostgresRepo) GetSubscriberIDs(ctx context.Context, authorID string) ([]string, error) {
-	rows, err := r.pool.Query(ctx, `SELECT user_id FROM subscriptions WHERE target_id = $1 ORDER BY created_at DESC`, authorID)
+func (r *PostgresRepo) GetSubscriberIDs(ctx context.Context, authorID, cursor string, limit int) ([]string, string, bool, error) {
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if cursor != "" {
+		rows, err = r.pool.Query(ctx, `
+			SELECT user_id
+			FROM subscriptions
+			WHERE target_id = $1 AND user_id > $2::uuid
+			ORDER BY user_id ASC
+			LIMIT $3`,
+			authorID, cursor, limit+1,
+		)
+	} else {
+		rows, err = r.pool.Query(ctx, `
+			SELECT user_id
+			FROM subscriptions
+			WHERE target_id = $1
+			ORDER BY user_id ASC
+			LIMIT $2`,
+			authorID, limit+1,
+		)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("get subscriber ids: %w", err)
+		return nil, "", false, fmt.Errorf("get subscriber ids: %w", err)
 	}
 	defer rows.Close()
 
-	var ids []string
+	ids := make([]string, 0, limit)
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan subscriber id: %w", err)
+			return nil, "", false, fmt.Errorf("scan subscriber id: %w", err)
 		}
 		ids = append(ids, id)
 	}
-	return ids, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, "", false, err
+	}
+	hasMore := len(ids) > limit
+	if hasMore {
+		ids = ids[:limit]
+	}
+	var nextCursor string
+	if hasMore && len(ids) > 0 {
+		nextCursor = ids[len(ids)-1]
+	}
+	return ids, nextCursor, hasMore, nil
 }
 
 func (r *PostgresRepo) DeleteByUserID(ctx context.Context, userID string) error {

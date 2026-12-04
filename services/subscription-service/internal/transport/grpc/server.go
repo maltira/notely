@@ -88,19 +88,27 @@ func (s *Server) GetStats(ctx context.Context, req *subscriptionv1.GetStatsReque
 }
 
 func (s *InternalServer) GetFollowingIDs(ctx context.Context, req *subscriptionv1.GetFollowingIDsRequest) (*subscriptionv1.GetFollowingIDsResponse, error) {
-	ids, err := s.svc.GetFollowingIDs(ctx, req.GetUserId())
+	ids, nextCursor, hasMore, err := s.svc.GetFollowingIDs(ctx, req.GetUserId(), req.GetCursor(), int(req.GetLimit()))
 	if err != nil {
 		return nil, apperr.ToGRPC(err)
 	}
-	return &subscriptionv1.GetFollowingIDsResponse{TargetIds: ids}, nil
+	return &subscriptionv1.GetFollowingIDsResponse{
+		TargetIds:  ids,
+		NextCursor: nextCursor,
+		HasMore:    hasMore,
+	}, nil
 }
 
 func (s *InternalServer) GetSubscriberIDs(ctx context.Context, req *subscriptionv1.GetSubscriberIDsRequest) (*subscriptionv1.GetSubscriberIDsResponse, error) {
-	ids, err := s.svc.GetSubscriberIDs(ctx, req.GetAuthorId())
+	ids, nextCursor, hasMore, err := s.svc.GetSubscriberIDs(ctx, req.GetAuthorId(), req.GetCursor(), int(req.GetLimit()))
 	if err != nil {
 		return nil, apperr.ToGRPC(err)
 	}
-	return &subscriptionv1.GetSubscriberIDsResponse{SubscriberIds: ids}, nil
+	return &subscriptionv1.GetSubscriberIDsResponse{
+		SubscriberIds: ids,
+		NextCursor:    nextCursor,
+		HasMore:       hasMore,
+	}, nil
 }
 
 func extractPagination(p *commonv1.PaginationRequest) (int, int) {
