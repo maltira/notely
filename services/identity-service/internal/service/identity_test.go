@@ -87,10 +87,6 @@ func (m *memRepo) UpdateProfile(_ context.Context, userID string, patch domain.P
 		return nil, nil, repository.ErrNotFound
 	}
 	var prevAvatar *string
-	if u.AvatarMediaID != nil {
-		v := *u.AvatarMediaID
-		prevAvatar = &v
-	}
 	if patch.Name != nil {
 		u.Name = *patch.Name
 	}
@@ -98,6 +94,10 @@ func (m *memRepo) UpdateProfile(_ context.Context, userID string, patch domain.P
 		u.Description = patch.Description
 	}
 	if patch.SetAvatar {
+		if u.AvatarMediaID != nil && (patch.AvatarMediaID == nil || *u.AvatarMediaID != *patch.AvatarMediaID) {
+			v := *u.AvatarMediaID
+			prevAvatar = &v
+		}
 		u.AvatarURL = patch.AvatarURL
 		u.AvatarMediaID = patch.AvatarMediaID
 	}
@@ -124,7 +124,7 @@ func (m *memRepo) UpdateEmail(_ context.Context, userID, email string) (*domain.
 	return &cp, nil
 }
 
-func (m *memRepo) UpdatePasswordHash(_ context.Context, userID, passwordHash string) error {
+func (m *memRepo) UpdatePasswordAndRevokeSessions(_ context.Context, userID, passwordHash, keepSessionID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	u, ok := m.users[userID]
@@ -133,6 +133,12 @@ func (m *memRepo) UpdatePasswordHash(_ context.Context, userID, passwordHash str
 	}
 	u.PasswordHash = passwordHash
 	u.UpdatedAt = time.Now().UTC()
+	now := time.Now().UTC()
+	for _, s := range m.sessions {
+		if s.UserID == userID && s.RevokedAt == nil && (keepSessionID == "" || s.ID != keepSessionID) {
+			s.RevokedAt = &now
+		}
+	}
 	return nil
 }
 
@@ -175,6 +181,14 @@ func (m *memRepo) AdminUpdateUser(_ context.Context, userID string, patch domain
 	}
 	if patch.IsBlock != nil {
 		u.IsBlock = *patch.IsBlock
+		if *patch.IsBlock {
+			now := time.Now().UTC()
+			for _, s := range m.sessions {
+				if s.UserID == userID && s.RevokedAt == nil {
+					s.RevokedAt = &now
+				}
+			}
+		}
 	}
 	u.UpdatedAt = time.Now().UTC()
 	cp := *u
@@ -230,14 +244,19 @@ func (m *memRepo) GetUsersByIDs(_ context.Context, ids []string) (map[string]dom
 	return out, nil
 }
 
-func (m *memRepo) CheckUserAccess(_ context.Context, userID string) (*domain.UserAccess, error) {
+func (m *memRepo) CheckUserAccess(_ context.Context, userID, sessionID string) (*domain.UserAccess, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	u, ok := m.users[userID]
 	if !ok {
 		return &domain.UserAccess{Exists: false}, nil
 	}
-	return &domain.UserAccess{Exists: true, IsBlock: u.IsBlock, Role: u.Role}, nil
+	sessionActive := true
+	if sessionID != "" {
+		s, ok := m.sessions[sessionID]
+		sessionActive = ok && s.UserID == userID && s.RevokedAt == nil && s.ExpiresAt.After(time.Now().UTC())
+	}
+	return &domain.UserAccess{Exists: true, IsBlock: u.IsBlock, Role: u.Role, SessionActive: sessionActive}, nil
 }
 
 func (m *memRepo) CreateSession(_ context.Context, s *domain.Session) (*domain.Session, error) {
@@ -329,27 +348,31 @@ func (m *memRepo) RevokeAllSessions(_ context.Context, userID string) error {
 }
 
 type memStore struct {
-	mu              sync.Mutex
-	challenges      map[string]repository.TwoFactorChallenge
-	attempts        map[string]int64
-	usedTOTP        map[string]bool
-	totpPending     map[string]string
-	emailCodes      map[string]string
-	pwdTokens       map[string]string
-	invalidated     []string
-	revokedSessions []string
-	revokedUsers    map[string]string
+	mu                sync.Mutex
+	challenges        map[string]repository.TwoFactorChallenge
+	attempts          map[string]int64
+	cooldowns         map[string]bool
+	usedTOTP          map[string]bool
+	totpPending       map[string]string
+	emailEnableCodes  map[string]string
+	emailDisableCodes map[string]string
+	pwdTokens         map[string]string
+	invalidated       []string
+	revokedSessions   []string
+	revokedUsers      map[string]string
 }
 
 func newMemStore() *memStore {
 	return &memStore{
-		challenges:   make(map[string]repository.TwoFactorChallenge),
-		attempts:     make(map[string]int64),
-		usedTOTP:     make(map[string]bool),
-		totpPending:  make(map[string]string),
-		emailCodes:   make(map[string]string),
-		pwdTokens:    make(map[string]string),
-		revokedUsers: make(map[string]string),
+		challenges:        make(map[string]repository.TwoFactorChallenge),
+		attempts:          make(map[string]int64),
+		cooldowns:         make(map[string]bool),
+		usedTOTP:          make(map[string]bool),
+		totpPending:       make(map[string]string),
+		emailEnableCodes:  make(map[string]string),
+		emailDisableCodes: make(map[string]string),
+		pwdTokens:         make(map[string]string),
+		revokedUsers:      make(map[string]string),
 	}
 }
 
@@ -395,11 +418,15 @@ func (s *memStore) IncrementTwoFactorAttempts(_ context.Context, scope, id strin
 	return s.attempts[key], nil
 }
 
-func (s *memStore) ClearTwoFactorAttempts(_ context.Context, scope, id string) error {
+func (s *memStore) AcquireTwoFactorCooldown(_ context.Context, scope, userID string, _ time.Duration) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.attempts, scope+":"+id)
-	return nil
+	key := scope + ":" + userID
+	if s.cooldowns[key] {
+		return false, nil
+	}
+	s.cooldowns[key] = true
+	return true, nil
 }
 
 func (s *memStore) MarkTOTPCodeUsed(_ context.Context, userID, code string, _ time.Duration) (bool, error) {
@@ -417,6 +444,7 @@ func (s *memStore) SavePendingTOTPSecret(_ context.Context, uid, enc string, _ t
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.totpPending[uid] = enc
+	delete(s.attempts, "totp-enable:"+uid)
 	return nil
 }
 
@@ -434,20 +462,22 @@ func (s *memStore) DeletePendingTOTPSecret(_ context.Context, uid string) error 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.totpPending, uid)
+	delete(s.attempts, "totp-enable:"+uid)
 	return nil
 }
 
 func (s *memStore) SaveEmailEnableCode(_ context.Context, uid, hash string, _ time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.emailCodes[uid] = hash
+	s.emailEnableCodes[uid] = hash
+	delete(s.attempts, "email-enable:"+uid)
 	return nil
 }
 
 func (s *memStore) GetEmailEnableCode(_ context.Context, uid string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v, ok := s.emailCodes[uid]
+	v, ok := s.emailEnableCodes[uid]
 	if !ok {
 		return "", repository.ErrNotFound
 	}
@@ -457,7 +487,34 @@ func (s *memStore) GetEmailEnableCode(_ context.Context, uid string) (string, er
 func (s *memStore) DeleteEmailEnableCode(_ context.Context, uid string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.emailCodes, uid)
+	delete(s.emailEnableCodes, uid)
+	delete(s.attempts, "email-enable:"+uid)
+	return nil
+}
+
+func (s *memStore) SaveEmailDisableCode(_ context.Context, uid, hash string, _ time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.emailDisableCodes[uid] = hash
+	delete(s.attempts, "email-disable:"+uid)
+	return nil
+}
+
+func (s *memStore) GetEmailDisableCode(_ context.Context, uid string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.emailDisableCodes[uid]
+	if !ok {
+		return "", repository.ErrNotFound
+	}
+	return v, nil
+}
+
+func (s *memStore) DeleteEmailDisableCode(_ context.Context, uid string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.emailDisableCodes, uid)
+	delete(s.attempts, "email-disable:"+uid)
 	return nil
 }
 
@@ -585,7 +642,7 @@ func TestRegisterRefreshAndBlockRevokesSessions(t *testing.T) {
 		t.Fatal("expected refresh token rotation")
 	}
 
-	// блокировка отзывает все активные сессии, помечает отзыв в Redis и сбрасывает кэш
+	// блокировка атомарно отзывает все активные сессии, помечает отзыв в Redis и сбрасывает кэш
 	if _, err := svc.AdminSetUserBlock(ctx, user.ID, true); err != nil {
 		t.Fatalf("AdminSetUserBlock failed: %v", err)
 	}
@@ -624,13 +681,20 @@ func TestTwoFactorAndPasswordReset(t *testing.T) {
 		t.Fatalf("EnableTwoFactor TOTP failed: %v", err)
 	}
 
-	// 2. Вход по TOTP с кодом из соседнего окна (допустимый skew +-1, не replay)
-	loginRes, err := svc.Login(ctx, "bob@example.com", "SecretPass1!", meta)
-	if err != nil {
-		t.Fatalf("Login failed: %v", err)
+	// 2. Попытка перезаписать активную 2FA без предварительного отключения -> 409 Conflict
+	if _, _, err := svc.SetupTOTP(ctx, user.ID); err == nil {
+		t.Fatal("expected SetupTOTP to fail when 2FA is already enabled")
+	} else if apperr.FromGRPC(apperr.ToGRPC(err)).HTTPStatus != 409 {
+		t.Fatalf("expected 409 on SetupTOTP with active 2FA, got %d", apperr.FromGRPC(apperr.ToGRPC(err)).HTTPStatus)
 	}
-	if !loginRes.TwoFactorRequired || loginRes.ChallengeID == "" {
-		t.Fatalf("expected 2FA challenge, got %+v", loginRes)
+	if err := svc.EnableTwoFactor(ctx, user.ID, domain.TwoFactorEmail, ""); err == nil {
+		t.Fatal("expected EnableTwoFactor to fail when 2FA is already enabled")
+	}
+
+	// 3. Вход по TOTP с кодом из соседнего окна (допустимый skew +1, не replay)
+	loginRes, err := svc.Login(ctx, "bob@example.com", "SecretPass1!", meta)
+	if err != nil || !loginRes.TwoFactorRequired || loginRes.ChallengeID == "" {
+		t.Fatalf("expected 2FA challenge, got %+v err=%v", loginRes, err)
 	}
 	nextStepCode, err := totp.GenerateCode(secret, now.Add(30*time.Second))
 	if err != nil {
@@ -640,16 +704,35 @@ func TestTwoFactorAndPasswordReset(t *testing.T) {
 		t.Fatalf("VerifyTwoFactor TOTP failed: %v", err)
 	}
 
-	// 3. Переключение на Email 2FA и вход по коду из письма
+	// 4. Отключение TOTP требует и пароль, и валидный TOTP-код (шаг -1, не replay)
+	if _, err := svc.DisableTwoFactor(ctx, user.ID, "SecretPass1!", ""); err == nil {
+		t.Fatal("expected DisableTwoFactor TOTP to require code")
+	}
+	prevStepCode, err := totp.GenerateCode(secret, now.Add(-30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	codeSent, err := svc.DisableTwoFactor(ctx, user.ID, "SecretPass1!", prevStepCode)
+	if err != nil || codeSent {
+		t.Fatalf("DisableTwoFactor TOTP failed: codeSent=%v err=%v", codeSent, err)
+	}
+
+	// 5. Включение Email 2FA (с проверкой cooldown на мгновенный повтор) и вход по коду из письма
 	if err := svc.EnableTwoFactor(ctx, user.ID, domain.TwoFactorEmail, ""); err != nil {
 		t.Fatalf("EnableTwoFactor Email step 1 failed: %v", err)
 	}
 	if mail.lastCode == "" {
 		t.Fatal("expected email 2FA code to be sent")
 	}
+	if err := svc.EnableTwoFactor(ctx, user.ID, domain.TwoFactorEmail, ""); err == nil {
+		t.Fatal("expected cooldown error on immediate email resend")
+	} else if apperr.FromGRPC(apperr.ToGRPC(err)).HTTPStatus != 429 {
+		t.Fatalf("expected 429 cooldown, got %d", apperr.FromGRPC(apperr.ToGRPC(err)).HTTPStatus)
+	}
 	if err := svc.EnableTwoFactor(ctx, user.ID, domain.TwoFactorEmail, mail.lastCode); err != nil {
 		t.Fatalf("EnableTwoFactor Email step 2 failed: %v", err)
 	}
+
 	emailLogin, err := svc.Login(ctx, "bob@example.com", "SecretPass1!", meta)
 	if err != nil || !emailLogin.TwoFactorRequired || emailLogin.TwoFactorMethod != domain.TwoFactorEmail {
 		t.Fatalf("expected email 2FA challenge, got %+v err=%v", emailLogin, err)
@@ -658,7 +741,17 @@ func TestTwoFactorAndPasswordReset(t *testing.T) {
 		t.Fatalf("VerifyTwoFactor Email failed: %v", err)
 	}
 
-	// 4. Сброс пароля по почте отзывает все активные сессии
+	// 6. Отключение Email 2FA: шаг 1 отправляет код, шаг 2 подтверждает и отключает
+	codeSent, err = svc.DisableTwoFactor(ctx, user.ID, "SecretPass1!", "")
+	if err != nil || !codeSent {
+		t.Fatalf("DisableTwoFactor Email step 1 failed: codeSent=%v err=%v", codeSent, err)
+	}
+	codeSent, err = svc.DisableTwoFactor(ctx, user.ID, "SecretPass1!", mail.lastCode)
+	if err != nil || codeSent {
+		t.Fatalf("DisableTwoFactor Email step 2 failed: codeSent=%v err=%v", codeSent, err)
+	}
+
+	// 7. Сброс пароля по почте атомарно отзывает все активные сессии
 	if err := svc.RequestPasswordReset(ctx, "bob@example.com"); err != nil {
 		t.Fatalf("RequestPasswordReset failed: %v", err)
 	}
@@ -675,7 +768,7 @@ func TestTwoFactorAndPasswordReset(t *testing.T) {
 		t.Fatal("expected old session to be revoked after password reset")
 	}
 
-	// 5. Удаление аккаунта публикует user.deleted
+	// 8. Удаление аккаунта публикует user.deleted
 	if err := svc.DeleteAccount(ctx, user.ID, "NewPass#2026"); err != nil {
 		t.Fatalf("DeleteAccount failed: %v", err)
 	}
@@ -683,7 +776,7 @@ func TestTwoFactorAndPasswordReset(t *testing.T) {
 		t.Fatalf("expected user.deleted event, got %v", pub.topics)
 	}
 
-	// 6. Неверный email и короткий пароль при регистрации -> 400
+	// 9. Неверный email и короткий пароль при регистрации -> 400
 	if _, _, err := svc.Register(ctx, "X", "bad-email", "123", meta); err == nil {
 		t.Fatal("expected validation error")
 	} else if appErr := apperr.FromGRPC(apperr.ToGRPC(err)); appErr.HTTPStatus != 400 {

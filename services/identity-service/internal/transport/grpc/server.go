@@ -121,10 +121,11 @@ func (s *Server) EnableTwoFactor(ctx context.Context, req *identityv1.EnableTwoF
 }
 
 func (s *Server) DisableTwoFactor(ctx context.Context, req *identityv1.DisableTwoFactorRequest) (*identityv1.DisableTwoFactorResponse, error) {
-	if err := s.svc.DisableTwoFactor(ctx, req.GetUserId(), req.GetPassword()); err != nil {
+	codeSent, err := s.svc.DisableTwoFactor(ctx, req.GetUserId(), req.GetPassword(), req.GetCode())
+	if err != nil {
 		return nil, apperr.ToGRPC(err)
 	}
-	return &identityv1.DisableTwoFactorResponse{}, nil
+	return &identityv1.DisableTwoFactorResponse{CodeSent: codeSent}, nil
 }
 
 func (s *Server) ListSessions(ctx context.Context, req *identityv1.ListSessionsRequest) (*identityv1.ListSessionsResponse, error) {
@@ -325,14 +326,15 @@ func (s *InternalServer) GetUsersByIDs(ctx context.Context, req *identityv1.GetU
 }
 
 func (s *InternalServer) CheckUserAccess(ctx context.Context, req *identityv1.CheckUserAccessRequest) (*identityv1.CheckUserAccessResponse, error) {
-	access, err := s.svc.CheckUserAccess(ctx, req.GetUserId())
+	access, err := s.svc.CheckUserAccess(ctx, req.GetUserId(), req.GetSessionId())
 	if err != nil {
 		return nil, apperr.ToGRPC(err)
 	}
 	return &identityv1.CheckUserAccessResponse{
-		Exists:  access.Exists,
-		IsBlock: access.IsBlock,
-		Role:    toProtoRole(access.Role),
+		Exists:        access.Exists,
+		IsBlock:       access.IsBlock,
+		Role:          toProtoRole(access.Role),
+		SessionActive: access.SessionActive,
 	}, nil
 }
 
@@ -343,10 +345,12 @@ func toClientMeta(m *identityv1.ClientMeta) domain.ClientMeta {
 	return domain.ClientMeta{IP: m.GetIp(), UserAgent: m.GetUserAgent()}
 }
 
-func toProtoUser(u *domain.User, includeEmail bool) *identityv1.User {
+func toProtoUser(u *domain.User, includePrivate bool) *identityv1.User {
 	email := ""
-	if includeEmail {
+	twoFactor := identityv1.TwoFactorMethod_TWO_FACTOR_METHOD_UNSPECIFIED
+	if includePrivate {
 		email = u.Email
+		twoFactor = toProto2FA(u.TwoFactorMethod)
 	}
 	return &identityv1.User{
 		Id:              u.ID,
@@ -356,7 +360,7 @@ func toProtoUser(u *domain.User, includeEmail bool) *identityv1.User {
 		Email:           email,
 		Role:            toProtoRole(u.Role),
 		IsBlock:         u.IsBlock,
-		TwoFactorMethod: toProto2FA(u.TwoFactorMethod),
+		TwoFactorMethod: twoFactor,
 		LastVisitAt:     timestamppb.New(u.LastVisitAt),
 		CreatedAt:       timestamppb.New(u.CreatedAt),
 		UpdatedAt:       timestamppb.New(u.UpdatedAt),

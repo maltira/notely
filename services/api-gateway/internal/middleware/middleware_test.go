@@ -21,20 +21,23 @@ import (
 
 type fakeInternalClient struct {
 	identityv1.IdentityInternalServiceClient
-	access *identityv1.CheckUserAccessResponse
+	access        *identityv1.CheckUserAccessResponse
+	lastSessionID string
 }
 
-func (f *fakeInternalClient) CheckUserAccess(context.Context, *identityv1.CheckUserAccessRequest, ...grpc.CallOption) (*identityv1.CheckUserAccessResponse, error) {
+func (f *fakeInternalClient) CheckUserAccess(_ context.Context, req *identityv1.CheckUserAccessRequest, _ ...grpc.CallOption) (*identityv1.CheckUserAccessResponse, error) {
+	f.lastSessionID = req.GetSessionId()
 	return f.access, nil
 }
 
 type fakeAccessCache struct {
 	revoked bool
 	cached  *cache.AccessState
+	err     error
 }
 
-func (f *fakeAccessCache) CheckAccessAndRevocation(_ context.Context, _, _ string, _ int64) (bool, *cache.AccessState) {
-	return f.revoked, f.cached
+func (f *fakeAccessCache) CheckAccessAndRevocation(_ context.Context, _, _ string, _ int64) (bool, *cache.AccessState, error) {
+	return f.revoked, f.cached, f.err
 }
 
 func (f *fakeAccessCache) SetAccess(_ context.Context, _ string, st cache.AccessState, _ time.Duration) {
@@ -65,6 +68,7 @@ func TestAuthAndAdminAndActiveUserMiddleware(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
 
 	userToken, _, _ := jwtMgr.GenerateAccessToken("u-1", "s-1", "user")
 	adminToken, _, _ := jwtMgr.GenerateAccessToken("u-2", "s-2", "admin")
@@ -105,8 +109,8 @@ func TestAuthAndAdminAndActiveUserMiddleware(t *testing.T) {
 	rBlocked := gin.New()
 	rBlocked.Use(RequestID())
 	rBlocked.GET("/write", AuthRequired(jwtMgr), RequireActiveUser(nil, &fakeInternalClient{
-		access: &identityv1.CheckUserAccessResponse{Exists: true, IsBlock: true, Role: identityv1.UserRole_USER_ROLE_USER},
-	}, time.Second), func(c *gin.Context) { c.Status(http.StatusOK) })
+		access: &identityv1.CheckUserAccessResponse{Exists: true, IsBlock: true, Role: identityv1.UserRole_USER_ROLE_USER, SessionActive: true},
+	}, time.Second, log), func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	req = httptest.NewRequest(http.MethodGet, "/write", nil)
 	req.Header.Set("Authorization", "Bearer "+userToken)
@@ -128,8 +132,8 @@ func TestAuthAndAdminAndActiveUserMiddleware(t *testing.T) {
 	rRevoked := gin.New()
 	rRevoked.Use(RequestID())
 	rRevoked.GET("/me", AuthRequired(jwtMgr), RequireActiveUser(&fakeAccessCache{revoked: true}, &fakeInternalClient{
-		access: &identityv1.CheckUserAccessResponse{Exists: true, IsBlock: false, Role: identityv1.UserRole_USER_ROLE_USER},
-	}, time.Second), func(c *gin.Context) { c.Status(http.StatusOK) })
+		access: &identityv1.CheckUserAccessResponse{Exists: true, IsBlock: false, Role: identityv1.UserRole_USER_ROLE_USER, SessionActive: true},
+	}, time.Second, log), func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	req = httptest.NewRequest(http.MethodGet, "/me", nil)
 	req.Header.Set("Authorization", "Bearer "+userToken)
@@ -137,6 +141,27 @@ func TestAuthAndAdminAndActiveUserMiddleware(t *testing.T) {
 	rRevoked.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("revoked session status = %d, want 401", rec.Code)
+	}
+
+	// 5. При ошибке Redis middleware выполняет fallback в identity-service с session_id и отклоняет неактивную сессию (401)
+	idClient := &fakeInternalClient{
+		access: &identityv1.CheckUserAccessResponse{Exists: true, IsBlock: false, Role: identityv1.UserRole_USER_ROLE_USER, SessionActive: false},
+	}
+	rFallback := gin.New()
+	rFallback.Use(RequestID())
+	rFallback.GET("/me", AuthRequired(jwtMgr), RequireActiveUser(&fakeAccessCache{err: errors.New("redis down")}, idClient, time.Second, log), func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+
+	req = httptest.NewRequest(http.MethodGet, "/me", nil)
+	req.Header.Set("Authorization", "Bearer "+userToken)
+	rec = httptest.NewRecorder()
+	rFallback.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("redis fallback revoked session status = %d, want 401", rec.Code)
+	}
+	if idClient.lastSessionID != "s-1" {
+		t.Fatalf("expected session_id s-1 passed on redis fallback, got %q", idClient.lastSessionID)
 	}
 }
 

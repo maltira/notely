@@ -21,9 +21,10 @@ import (
 
 type fakeIdentityClient struct {
 	identityv1.IdentityServiceClient
-	refreshErr  error
-	blockResp   *identityv1.AdminSetUserBlockResponse
-	enable2FAFn func(req *identityv1.EnableTwoFactorRequest) error
+	refreshErr   error
+	blockResp    *identityv1.AdminSetUserBlockResponse
+	enable2FAFn  func(req *identityv1.EnableTwoFactorRequest) error
+	disable2FAFn func(req *identityv1.DisableTwoFactorRequest) (*identityv1.DisableTwoFactorResponse, error)
 }
 
 func (f *fakeIdentityClient) Refresh(_ context.Context, _ *identityv1.RefreshRequest, _ ...grpc.CallOption) (*identityv1.RefreshResponse, error) {
@@ -44,6 +45,27 @@ func (f *fakeIdentityClient) EnableTwoFactor(_ context.Context, req *identityv1.
 		}
 	}
 	return &identityv1.EnableTwoFactorResponse{}, nil
+}
+
+func (f *fakeIdentityClient) DisableTwoFactor(_ context.Context, req *identityv1.DisableTwoFactorRequest, _ ...grpc.CallOption) (*identityv1.DisableTwoFactorResponse, error) {
+	if f.disable2FAFn != nil {
+		return f.disable2FAFn(req)
+	}
+	return &identityv1.DisableTwoFactorResponse{}, nil
+}
+
+func (f *fakeIdentityClient) ListUsers(_ context.Context, _ *identityv1.ListUsersRequest, _ ...grpc.CallOption) (*identityv1.ListUsersResponse, error) {
+	return &identityv1.ListUsersResponse{
+		Users: []*identityv1.User{
+			{
+				Id:              uuid.NewString(),
+				Name:            "Public Author",
+				Email:           "secret@example.com",
+				Role:            identityv1.UserRole_USER_ROLE_USER,
+				TwoFactorMethod: identityv1.TwoFactorMethod_TWO_FACTOR_METHOD_TOTP,
+			},
+		},
+	}, nil
 }
 
 func TestRefreshCookieHandlingOnErrors(t *testing.T) {
@@ -97,8 +119,9 @@ func TestAdminSelfProtectionAndBlockValidation(t *testing.T) {
 		c.Set(middleware.CtxUserID, adminID)
 		c.Next()
 	})
+	r.GET("/authors", h.ListAuthors)
 	r.PATCH("/admin/users/:id/block", h.AdminSetUserBlock)
-	r.PATCH("/admin/users/:id", h.AdminUpdateUser)
+	r.PUT("/admin/users/:id", h.AdminUpdateUser)
 	r.DELETE("/admin/users/:id", h.AdminDeleteUser)
 
 	// 1. Пустой JSON {} на /block -> 400 (а не случайная разблокировка)
@@ -122,9 +145,9 @@ func TestAdminSelfProtectionAndBlockValidation(t *testing.T) {
 		t.Fatalf("self-delete = %d, want 403", rec.Code)
 	}
 
-	// 4. Смена собственной роли -> 403
+	// 4. Смена собственной роли (PUT) -> 403
 	rec = httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/admin/users/"+adminID, bytes.NewBufferString(`{"role":"user"}`)))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/admin/users/"+adminID, bytes.NewBufferString(`{"role":"user"}`)))
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("self-role-change = %d, want 403", rec.Code)
 	}
@@ -135,9 +158,20 @@ func TestAdminSelfProtectionAndBlockValidation(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("unblock other user = %d, want 200", rec.Code)
 	}
+
+	// 6. Публичный /authors скрывает email и two_factor_method даже если клиент вернул их в gRPC
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/authors", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list authors = %d, want 200", rec.Code)
+	}
+	raw := rec.Body.String()
+	if strings.Contains(raw, "secret@example.com") || strings.Contains(raw, "two_factor_method") {
+		t.Fatalf("private fields leaked in public /authors: %s", raw)
+	}
 }
 
-func TestSettingsUUIDAndEnableTwoFactorNormalization(t *testing.T) {
+func TestSettingsUUIDAndTwoFactorHandlers(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	var gotMethod identityv1.TwoFactorMethod
 	var gotCode string
@@ -148,6 +182,12 @@ func TestSettingsUUIDAndEnableTwoFactorNormalization(t *testing.T) {
 			gotCode = req.GetCode()
 			return nil
 		},
+		disable2FAFn: func(req *identityv1.DisableTwoFactorRequest) (*identityv1.DisableTwoFactorResponse, error) {
+			if req.GetCode() == "" {
+				return &identityv1.DisableTwoFactorResponse{CodeSent: true}, nil
+			}
+			return &identityv1.DisableTwoFactorResponse{CodeSent: false}, nil
+		},
 	}
 	h := NewSettingsHandler(client, time.Second, "development")
 	r := gin.New()
@@ -157,6 +197,7 @@ func TestSettingsUUIDAndEnableTwoFactorNormalization(t *testing.T) {
 	})
 	r.DELETE("/settings/sessions/:id", h.RevokeSession)
 	r.POST("/settings/2fa/enable", h.EnableTwoFactor)
+	r.POST("/settings/2fa/disable", h.DisableTwoFactor)
 
 	// 1. Невалидный UUID сессии -> 400
 	rec := httptest.NewRecorder()
@@ -180,5 +221,18 @@ func TestSettingsUUIDAndEnableTwoFactorNormalization(t *testing.T) {
 	}
 	if resp["message"] != "Код подтверждения отправлен на почту" {
 		t.Fatalf("unexpected message: %q", resp["message"])
+	}
+
+	// 3. DisableTwoFactor при code_sent=true возвращает сообщение об отправке кода, при code_sent=false - об отключении
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/settings/2fa/disable", bytes.NewBufferString(`{"password":"Password#1"}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Код подтверждения отправлен на почту") {
+		t.Fatalf("DisableTwoFactor step 1 unexpected: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/settings/2fa/disable", bytes.NewBufferString(`{"password":"Password#1","code":"123456"}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Двухфакторная аутентификация отключена") {
+		t.Fatalf("DisableTwoFactor step 2 unexpected: %d %s", rec.Code, rec.Body.String())
 	}
 }

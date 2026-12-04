@@ -199,9 +199,12 @@ message EnableTwoFactorResponse {}
 message DisableTwoFactorRequest {
   string user_id = 1;
   string password = 2;
+  string code = 3;
 }
 
-message DisableTwoFactorResponse {}
+message DisableTwoFactorResponse {
+  bool code_sent = 1;
+}
 
 message ListSessionsRequest {
   string user_id = 1;
@@ -350,10 +353,12 @@ message GetUsersByIDsResponse {
 
 message CheckUserAccessRequest {
   string user_id = 1;
+  string session_id = 2;
 }
 
 message CheckUserAccessResponse {
   bool exists = 1;
   bool is_block = 2;
   UserRole role = 3;
+  bool session_active = 4;
 }

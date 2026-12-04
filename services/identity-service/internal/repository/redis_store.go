@@ -16,6 +16,8 @@ const (
 	prefixTOTPSetup    = "identity:2fa:totp-setup:"
 	prefixTOTPUsed     = "identity:2fa:totp-used:"
 	prefixEmailEnable  = "identity:2fa:email-enable:"
+	prefixEmailDisable = "identity:2fa:email-disable:"
+	prefix2FACooldown  = "identity:2fa:cooldown:"
 	prefixPwdReset     = "identity:pwd-reset:"
 	prefixCacheAccess  = "cache:access:"
 	prefixCacheUser    = "cache:user:"
@@ -77,16 +79,6 @@ func (s *RedisStore) GetTwoFactorChallenge(ctx context.Context, challengeID stri
 	return &ch, nil
 }
 
-// ConsumeTwoFactorChallenge атомарно удаляет challenge и возвращает true, только если именно этот вызов его списал.
-func (s *RedisStore) ConsumeTwoFactorChallenge(ctx context.Context, challengeID string) (bool, error) {
-	n, err := s.rdb.Del(ctx, prefix2FAChallenge+challengeID, prefix2FAAttempts+"challenge:"+challengeID).Result()
-	if err != nil {
-		return false, err
-	}
-	// если удалён хотя бы ключ challenge (или оба), проверяем через GETDEL для точности
-	return n > 0, nil
-}
-
 // AtomicConsumeChallenge использует GETDEL, чтобы ровно один конкурентный запрос мог списать challenge.
 func (s *RedisStore) AtomicConsumeChallenge(ctx context.Context, challengeID string) (bool, error) {
 	_, err := s.rdb.GetDel(ctx, prefix2FAChallenge+challengeID).Result()
@@ -110,8 +102,9 @@ func (s *RedisStore) IncrementTwoFactorAttempts(ctx context.Context, scope, id s
 	return incrAttemptsScript.Run(ctx, s.rdb, []string{key}, ttl.Milliseconds()).Int64()
 }
 
-func (s *RedisStore) ClearTwoFactorAttempts(ctx context.Context, scope, id string) error {
-	return s.rdb.Del(ctx, prefix2FAAttempts+scope+":"+id).Err()
+// AcquireTwoFactorCooldown ограничивает частоту отправки одноразовых 2FA-кодов (SET NX с TTL).
+func (s *RedisStore) AcquireTwoFactorCooldown(ctx context.Context, scope, userID string, ttl time.Duration) (bool, error) {
+	return s.rdb.SetNX(ctx, prefix2FACooldown+scope+":"+userID, "1", ttl).Result()
 }
 
 // MarkTOTPCodeUsed помечает TOTP-код как использованный (SET NX) на 90с для защиты от replay.
@@ -120,7 +113,11 @@ func (s *RedisStore) MarkTOTPCodeUsed(ctx context.Context, userID, code string, 
 }
 
 func (s *RedisStore) SavePendingTOTPSecret(ctx context.Context, userID, secretEnc string, ttl time.Duration) error {
-	return s.rdb.Set(ctx, prefixTOTPSetup+userID, secretEnc, ttl).Err()
+	pipe := s.rdb.Pipeline()
+	pipe.Set(ctx, prefixTOTPSetup+userID, secretEnc, ttl)
+	pipe.Del(ctx, prefix2FAAttempts+"totp-enable:"+userID)
+	_, err := pipe.Exec(ctx)
+	return err
 }
 
 func (s *RedisStore) GetPendingTOTPSecret(ctx context.Context, userID string) (string, error) {
@@ -153,6 +150,26 @@ func (s *RedisStore) GetEmailEnableCode(ctx context.Context, userID string) (str
 
 func (s *RedisStore) DeleteEmailEnableCode(ctx context.Context, userID string) error {
 	return s.rdb.Del(ctx, prefixEmailEnable+userID, prefix2FAAttempts+"email-enable:"+userID).Err()
+}
+
+func (s *RedisStore) SaveEmailDisableCode(ctx context.Context, userID, codeHMAC string, ttl time.Duration) error {
+	pipe := s.rdb.Pipeline()
+	pipe.Set(ctx, prefixEmailDisable+userID, codeHMAC, ttl)
+	pipe.Del(ctx, prefix2FAAttempts+"email-disable:"+userID)
+	_, err := pipe.Exec(ctx)
+	return err
+}
+
+func (s *RedisStore) GetEmailDisableCode(ctx context.Context, userID string) (string, error) {
+	v, err := s.rdb.Get(ctx, prefixEmailDisable+userID).Result()
+	if errors.Is(err, redis.Nil) {
+		return "", ErrNotFound
+	}
+	return v, err
+}
+
+func (s *RedisStore) DeleteEmailDisableCode(ctx context.Context, userID string) error {
+	return s.rdb.Del(ctx, prefixEmailDisable+userID, prefix2FAAttempts+"email-disable:"+userID).Err()
 }
 
 func (s *RedisStore) SavePasswordResetToken(ctx context.Context, tokenHash, userID string, ttl time.Duration) error {

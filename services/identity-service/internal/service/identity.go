@@ -29,6 +29,7 @@ import (
 const (
 	maxTwoFactorAttempts = 5
 	totpReplayTTL        = 90 * time.Second
+	twoFactorCooldownTTL = 30 * time.Second
 	allowedPasswordSyms  = "!@#$%^&*()-_=+[]{}.,?/:;~"
 	maxDescriptionRunes  = 500
 	maxAvatarURLLen      = 512
@@ -49,14 +50,14 @@ type UserRepository interface {
 	GetUserByEmail(ctx context.Context, email string) (*domain.User, error)
 	UpdateProfile(ctx context.Context, userID string, patch domain.ProfilePatch) (*domain.User, *string, error)
 	UpdateEmail(ctx context.Context, userID, email string) (*domain.User, error)
-	UpdatePasswordHash(ctx context.Context, userID, passwordHash string) error
+	UpdatePasswordAndRevokeSessions(ctx context.Context, userID, passwordHash, keepSessionID string) error
 	UpdateTwoFactor(ctx context.Context, userID, method string, totpSecretEnc *string) error
 	AdminUpdateUser(ctx context.Context, userID string, patch domain.AdminUserPatch) (*domain.User, error)
 	UpdateLastVisit(ctx context.Context, userID string, at time.Time) error
 	DeleteUser(ctx context.Context, id string) error
 	ListUsers(ctx context.Context, f domain.ListUsersFilter) ([]domain.User, int64, error)
 	GetUsersByIDs(ctx context.Context, ids []string) (map[string]domain.UserSummary, error)
-	CheckUserAccess(ctx context.Context, userID string) (*domain.UserAccess, error)
+	CheckUserAccess(ctx context.Context, userID, sessionID string) (*domain.UserAccess, error)
 	CreateSession(ctx context.Context, s *domain.Session) (*domain.Session, error)
 	GetSessionByRefreshHash(ctx context.Context, hash string) (*domain.Session, error)
 	RotateSession(ctx context.Context, sessionID, expectedOldHash, newHash, ip, ua, device string, newExpiresAt time.Time) error
@@ -72,7 +73,7 @@ type StateStore interface {
 	AtomicConsumeChallenge(ctx context.Context, challengeID string) (bool, error)
 	DeleteTwoFactorChallenge(ctx context.Context, challengeID string) error
 	IncrementTwoFactorAttempts(ctx context.Context, scope, id string, ttl time.Duration) (int64, error)
-	ClearTwoFactorAttempts(ctx context.Context, scope, id string) error
+	AcquireTwoFactorCooldown(ctx context.Context, scope, userID string, ttl time.Duration) (bool, error)
 	MarkTOTPCodeUsed(ctx context.Context, userID, code string, ttl time.Duration) (bool, error)
 	SavePendingTOTPSecret(ctx context.Context, userID, secretEnc string, ttl time.Duration) error
 	GetPendingTOTPSecret(ctx context.Context, userID string) (string, error)
@@ -80,6 +81,9 @@ type StateStore interface {
 	SaveEmailEnableCode(ctx context.Context, userID, codeHMAC string, ttl time.Duration) error
 	GetEmailEnableCode(ctx context.Context, userID string) (string, error)
 	DeleteEmailEnableCode(ctx context.Context, userID string) error
+	SaveEmailDisableCode(ctx context.Context, userID, codeHMAC string, ttl time.Duration) error
+	GetEmailDisableCode(ctx context.Context, userID string) (string, error)
+	DeleteEmailDisableCode(ctx context.Context, userID string) error
 	SavePasswordResetToken(ctx context.Context, tokenHash, userID string, ttl time.Duration) error
 	ConsumePasswordResetToken(ctx context.Context, tokenHash string) (string, error)
 	InvalidateUserCache(ctx context.Context, userID string) error
@@ -270,6 +274,10 @@ func (s *IdentityService) VerifyTwoFactor(ctx context.Context, challengeID, code
 	if user.IsBlock {
 		return nil, nil, apperr.PermissionDenied(apperr.ReasonUserBlocked, "Пользователь заблокирован")
 	}
+	if user.TwoFactorMethod != ch.Method {
+		_ = s.store.DeleteTwoFactorChallenge(ctx, challengeID)
+		return nil, nil, apperr.Unauthenticated(apperr.ReasonInvalidTwoFactorCode, "Настройки двухфакторной аутентификации изменились, выполните вход заново")
+	}
 
 	switch ch.Method {
 	case domain.TwoFactorEmail:
@@ -319,8 +327,8 @@ func (s *IdentityService) VerifyTwoFactor(ctx context.Context, challengeID, code
 func (s *IdentityService) handleFailed2FAChallenge(ctx context.Context, challengeID, msg string) error {
 	attempts, err := s.store.IncrementTwoFactorAttempts(ctx, "challenge", challengeID, s.opts.VerificationTTL)
 	if err != nil {
-		logger.FromContext(ctx, s.log).Warn("failed to increment 2fa attempts", slog.String("error", err.Error()))
-		return apperr.Unauthenticated(apperr.ReasonInvalidTwoFactorCode, msg)
+		logger.FromContext(ctx, s.log).Error("failed to increment 2fa attempts", slog.String("error", err.Error()))
+		return apperr.Unavailable("Сервис проверки попыток временно недоступен", err)
 	}
 	if attempts >= maxTwoFactorAttempts {
 		if delErr := s.store.DeleteTwoFactorChallenge(ctx, challengeID); delErr != nil {
@@ -365,6 +373,11 @@ func (s *IdentityService) Refresh(ctx context.Context, rawRefresh string, client
 	if err != nil {
 		return nil, nil, apperr.Internal("Ошибка генерации refresh-токена", err)
 	}
+	// выпускаем access JWT до RotateSession, чтобы при параллельном RevokeAllSessions его iat_ms гарантированно был <= revoked_before_ms
+	accessToken, accessExp, err := s.jwtMgr.GenerateAccessToken(user.ID, sess.ID, user.Role)
+	if err != nil {
+		return nil, nil, apperr.Internal("Ошибка выпуска access-токена", err)
+	}
 	newRefreshExp := time.Now().UTC().Add(s.opts.RefreshTTL)
 	device := useragent.ParseDeviceName(client.UserAgent)
 
@@ -374,11 +387,6 @@ func (s *IdentityService) Refresh(ctx context.Context, rawRefresh string, client
 			return nil, nil, apperr.Unauthenticated(apperr.ReasonUnauthorized, "Токен уже был обновлён или сессия завершена")
 		}
 		return nil, nil, apperr.Internal("Ошибка обновления сессии", err)
-	}
-
-	accessToken, accessExp, err := s.jwtMgr.GenerateAccessToken(user.ID, sess.ID, user.Role)
-	if err != nil {
-		return nil, nil, apperr.Internal("Ошибка выпуска access-токена", err)
 	}
 	_ = s.repo.UpdateLastVisit(ctx, user.ID, time.Now().UTC())
 
@@ -460,11 +468,8 @@ func (s *IdentityService) ConfirmPasswordReset(ctx context.Context, rawToken, ne
 	if err != nil {
 		return apperr.Internal("Ошибка хэширования пароля", err)
 	}
-	if err := s.repo.UpdatePasswordHash(ctx, userID, string(hash)); err != nil {
+	if err := s.repo.UpdatePasswordAndRevokeSessions(ctx, userID, string(hash), ""); err != nil {
 		return mapRepoErr(err)
-	}
-	if err := s.repo.RevokeAllSessions(ctx, userID); err != nil {
-		return apperr.Internal("Не удалось завершить активные сессии", err)
 	}
 	s.markUserSessionsRevokedWithLog(ctx, userID, "")
 	s.invalidateUserCacheWithLog(ctx, userID)
@@ -478,6 +483,9 @@ func (s *IdentityService) SetupTOTP(ctx context.Context, userID string) (secret,
 	user, err := s.repo.GetUserByID(ctx, userID)
 	if err != nil {
 		return "", "", mapRepoErr(err)
+	}
+	if user.TwoFactorMethod != domain.TwoFactorNone {
+		return "", "", apperr.Conflict(apperr.ReasonForbidden, "Сначала отключите текущую двухфакторную аутентификацию")
 	}
 
 	key, err := totp.Generate(totp.GenerateOpts{
@@ -507,6 +515,9 @@ func (s *IdentityService) EnableTwoFactor(ctx context.Context, userID, method, c
 	if err != nil {
 		return mapRepoErr(err)
 	}
+	if user.TwoFactorMethod != domain.TwoFactorNone {
+		return apperr.Conflict(apperr.ReasonForbidden, "Сначала отключите текущую двухфакторную аутентификацию")
+	}
 	code = strings.TrimSpace(code)
 
 	switch method {
@@ -526,12 +537,12 @@ func (s *IdentityService) EnableTwoFactor(ctx context.Context, userID, method, c
 			return apperr.Internal("Ошибка расшифровки TOTP-секрета", err)
 		}
 		if !totp.Validate(code, secret) {
-			attempts, _ := s.store.IncrementTwoFactorAttempts(ctx, "totp-enable", user.ID, s.opts.VerificationTTL)
-			if attempts >= maxTwoFactorAttempts {
-				_ = s.store.DeletePendingTOTPSecret(ctx, user.ID)
-				return apperr.RateLimited("Превышено число попыток, запустите настройку TOTP заново")
-			}
-			return apperr.InvalidArgument(apperr.ReasonInvalidTwoFactorCode, "Неверный TOTP-код")
+			return s.recordFailed2FAAttempt(
+				ctx, "totp-enable", user.ID,
+				func() { _ = s.store.DeletePendingTOTPSecret(ctx, user.ID) },
+				"Неверный TOTP-код",
+				"Превышено число попыток, запустите настройку TOTP заново",
+			)
 		}
 		if err := s.repo.UpdateTwoFactor(ctx, user.ID, domain.TwoFactorTOTP, &secretEnc); err != nil {
 			return mapRepoErr(err)
@@ -543,6 +554,13 @@ func (s *IdentityService) EnableTwoFactor(ctx context.Context, userID, method, c
 
 	case domain.TwoFactorEmail:
 		if code == "" {
+			allowed, err := s.store.AcquireTwoFactorCooldown(ctx, "email-enable", user.ID, twoFactorCooldownTTL)
+			if err != nil {
+				return apperr.Unavailable("Ошибка проверки лимита отправки кода", err)
+			}
+			if !allowed {
+				return apperr.RateLimited("Подождите немного перед повторной отправкой кода")
+			}
 			otpCode, err := generateNumericCode(6)
 			if err != nil {
 				return apperr.Internal("Ошибка генерации кода", err)
@@ -566,12 +584,12 @@ func (s *IdentityService) EnableTwoFactor(ctx context.Context, userID, method, c
 		}
 		actualHMAC := s.cipher.HMACCode("email-enable:"+user.ID, code)
 		if !crypto.EqualHMAC(actualHMAC, expectedHMAC) {
-			attempts, _ := s.store.IncrementTwoFactorAttempts(ctx, "email-enable", user.ID, s.opts.VerificationTTL)
-			if attempts >= maxTwoFactorAttempts {
-				_ = s.store.DeleteEmailEnableCode(ctx, user.ID)
-				return apperr.RateLimited("Превышено число попыток, запросите новый код")
-			}
-			return apperr.InvalidArgument(apperr.ReasonInvalidTwoFactorCode, "Неверный код подтверждения")
+			return s.recordFailed2FAAttempt(
+				ctx, "email-enable", user.ID,
+				func() { _ = s.store.DeleteEmailEnableCode(ctx, user.ID) },
+				"Неверный код подтверждения",
+				"Превышено число попыток, запросите новый код",
+			)
 		}
 		if err := s.repo.UpdateTwoFactor(ctx, user.ID, domain.TwoFactorEmail, nil); err != nil {
 			return mapRepoErr(err)
@@ -584,21 +602,116 @@ func (s *IdentityService) EnableTwoFactor(ctx context.Context, userID, method, c
 	}
 }
 
-func (s *IdentityService) DisableTwoFactor(ctx context.Context, userID, password string) error {
+// DisableTwoFactor требует текущий пароль и подтверждение текущим методом 2FA.
+// Для email 2FA при пустом code отправляет одноразовый код на почту и возвращает codeSent=true.
+func (s *IdentityService) DisableTwoFactor(ctx context.Context, userID, password, code string) (bool, error) {
 	if err := validateUUID(userID, "user_id"); err != nil {
-		return err
+		return false, err
 	}
 	user, err := s.repo.GetUserByID(ctx, userID)
 	if err != nil {
-		return mapRepoErr(err)
+		return false, mapRepoErr(err)
+	}
+	if user.TwoFactorMethod == domain.TwoFactorNone {
+		return false, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Двухфакторная аутентификация не включена")
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
-		return apperr.Unauthenticated(apperr.ReasonInvalidCredentials, "Неверный пароль")
+		return false, apperr.Unauthenticated(apperr.ReasonInvalidCredentials, "Неверный пароль")
 	}
+
+	code = strings.TrimSpace(code)
+	switch user.TwoFactorMethod {
+	case domain.TwoFactorTOTP:
+		if code == "" {
+			return false, apperr.InvalidArgument(apperr.ReasonInvalidTwoFactorCode, "Введите 6-значный код из приложения для отключения 2FA")
+		}
+		if user.TOTPSecretEnc == nil || *user.TOTPSecretEnc == "" {
+			return false, apperr.Internal("Отсутствует TOTP-секрет пользователя", nil)
+		}
+		secret, err := s.cipher.Decrypt(*user.TOTPSecretEnc, user.ID)
+		if err != nil {
+			return false, apperr.Internal("Ошибка расшифровки TOTP-секрета", err)
+		}
+		if !totp.Validate(code, secret) {
+			return false, s.recordFailed2FAAttempt(
+				ctx, "totp-disable", user.ID,
+				nil,
+				"Неверный код из приложения",
+				"Превышено число попыток ввода кода, повторите позже",
+			)
+		}
+		fresh, err := s.store.MarkTOTPCodeUsed(ctx, user.ID, code, totpReplayTTL)
+		if err != nil {
+			return false, apperr.Internal("Ошибка проверки повтора TOTP-кода", err)
+		}
+		if !fresh {
+			return false, apperr.InvalidArgument(apperr.ReasonInvalidTwoFactorCode, "Этот код уже был использован, дождитесь следующего")
+		}
+
+	case domain.TwoFactorEmail:
+		if code == "" {
+			allowed, err := s.store.AcquireTwoFactorCooldown(ctx, "email-disable", user.ID, twoFactorCooldownTTL)
+			if err != nil {
+				return false, apperr.Unavailable("Ошибка проверки лимита отправки кода", err)
+			}
+			if !allowed {
+				return false, apperr.RateLimited("Подождите немного перед повторной отправкой кода")
+			}
+			otpCode, err := generateNumericCode(6)
+			if err != nil {
+				return false, apperr.Internal("Ошибка генерации кода", err)
+			}
+			codeHMAC := s.cipher.HMACCode("email-disable:"+user.ID, otpCode)
+			if err := s.store.SaveEmailDisableCode(ctx, user.ID, codeHMAC, s.opts.VerificationTTL); err != nil {
+				return false, apperr.Internal("Ошибка сохранения кода подтверждения", err)
+			}
+			if err := s.mailer.SendTwoFactorCode(ctx, user.Email, otpCode); err != nil {
+				return false, apperr.Unavailable("Не удалось отправить код на почту", err)
+			}
+			return true, nil
+		}
+
+		expectedHMAC, err := s.store.GetEmailDisableCode(ctx, user.ID)
+		if err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return false, apperr.InvalidArgument(apperr.ReasonTokenExpired, "Сначала запросите код подтверждения на почту")
+			}
+			return false, apperr.Internal("Ошибка проверки кода", err)
+		}
+		actualHMAC := s.cipher.HMACCode("email-disable:"+user.ID, code)
+		if !crypto.EqualHMAC(actualHMAC, expectedHMAC) {
+			return false, s.recordFailed2FAAttempt(
+				ctx, "email-disable", user.ID,
+				func() { _ = s.store.DeleteEmailDisableCode(ctx, user.ID) },
+				"Неверный код подтверждения",
+				"Превышено число попыток, запросите новый код",
+			)
+		}
+		_ = s.store.DeleteEmailDisableCode(ctx, user.ID)
+	}
+
 	if err := s.repo.UpdateTwoFactor(ctx, user.ID, domain.TwoFactorNone, nil); err != nil {
-		return mapRepoErr(err)
+		return false, mapRepoErr(err)
 	}
-	return nil
+	return false, nil
+}
+
+func (s *IdentityService) recordFailed2FAAttempt(ctx context.Context, scope, id string, onExceed func(), invalidMsg, exceedMsg string) error {
+	attempts, err := s.store.IncrementTwoFactorAttempts(ctx, scope, id, s.opts.VerificationTTL)
+	if err != nil {
+		logger.FromContext(ctx, s.log).Error("failed to increment 2fa attempts",
+			slog.String("scope", scope),
+			slog.String("error", err.Error()),
+		)
+		return apperr.Unavailable("Сервис проверки попыток временно недоступен", err)
+	}
+	if attempts >= maxTwoFactorAttempts {
+		if onExceed != nil {
+			onExceed()
+		}
+		return apperr.RateLimited(exceedMsg)
+	}
+	return apperr.InvalidArgument(apperr.ReasonInvalidTwoFactorCode, invalidMsg)
 }
 
 func (s *IdentityService) ListSessions(ctx context.Context, userID string) ([]domain.Session, error) {
@@ -695,21 +808,23 @@ func (s *IdentityService) UpdateProfile(ctx context.Context, in UpdateProfileInp
 	}
 	if in.AvatarURL != nil {
 		av := strings.TrimSpace(*in.AvatarURL)
+		patch.SetAvatar = true
 		if av != "" {
 			if err := validateAvatarURL(av); err != nil {
 				return nil, nil, err
 			}
 			patch.AvatarURL = &av
-		}
-		patch.SetAvatar = true
-		if in.AvatarMediaID != nil {
-			mid := strings.TrimSpace(*in.AvatarMediaID)
-			if mid != "" {
-				if err := validateUUID(mid, "avatar_media_id"); err != nil {
-					return nil, nil, err
+			if in.AvatarMediaID != nil {
+				mid := strings.TrimSpace(*in.AvatarMediaID)
+				if mid != "" {
+					if err := validateUUID(mid, "avatar_media_id"); err != nil {
+						return nil, nil, err
+					}
+					patch.AvatarMediaID = &mid
 				}
-				patch.AvatarMediaID = &mid
 			}
+		} else if in.AvatarMediaID != nil && strings.TrimSpace(*in.AvatarMediaID) != "" {
+			return nil, nil, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Нельзя указать avatar_media_id при очистке avatar_url")
 		}
 	}
 
@@ -752,6 +867,12 @@ func (s *IdentityService) ChangePassword(ctx context.Context, userID, currentPas
 	if err := validateUUID(userID, "user_id"); err != nil {
 		return err
 	}
+	currentSessionID = strings.TrimSpace(currentSessionID)
+	if currentSessionID != "" {
+		if err := validateUUID(currentSessionID, "current_session_id"); err != nil {
+			return err
+		}
+	}
 	if err := validatePassword(newPassword); err != nil {
 		return err
 	}
@@ -766,17 +887,10 @@ func (s *IdentityService) ChangePassword(ctx context.Context, userID, currentPas
 	if err != nil {
 		return apperr.Internal("Ошибка хэширования пароля", err)
 	}
-	if err := s.repo.UpdatePasswordHash(ctx, user.ID, string(hash)); err != nil {
+	if err := s.repo.UpdatePasswordAndRevokeSessions(ctx, user.ID, string(hash), currentSessionID); err != nil {
 		return mapRepoErr(err)
 	}
-	if currentSessionID != "" {
-		if err := s.repo.RevokeOtherSessions(ctx, user.ID, currentSessionID); err != nil {
-			logger.FromContext(ctx, s.log).Error("failed to revoke other sessions on password change", slog.String("error", err.Error()))
-		}
-		s.markUserSessionsRevokedWithLog(ctx, user.ID, currentSessionID)
-	} else {
-		s.revokeAllUserSessionsWithLog(ctx, user.ID, "")
-	}
+	s.markUserSessionsRevokedWithLog(ctx, user.ID, currentSessionID)
 	return nil
 }
 
@@ -901,9 +1015,6 @@ func (s *IdentityService) AdminUpdateUser(ctx context.Context, in AdminUpdateUse
 	}
 
 	if in.IsBlock != nil && *in.IsBlock {
-		if err := s.repo.RevokeAllSessions(ctx, updated.ID); err != nil {
-			return nil, apperr.Internal("Не удалось завершить сессии заблокированного пользователя", err)
-		}
 		s.markUserSessionsRevokedWithLog(ctx, updated.ID, "")
 	}
 	s.invalidateUserCacheWithLog(ctx, updated.ID)
@@ -938,11 +1049,17 @@ func (s *IdentityService) GetUsersByIDs(ctx context.Context, ids []string) (map[
 	return users, nil
 }
 
-func (s *IdentityService) CheckUserAccess(ctx context.Context, userID string) (*domain.UserAccess, error) {
+func (s *IdentityService) CheckUserAccess(ctx context.Context, userID, sessionID string) (*domain.UserAccess, error) {
 	if err := validateUUID(userID, "user_id"); err != nil {
 		return nil, err
 	}
-	access, err := s.repo.CheckUserAccess(ctx, userID)
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID != "" {
+		if err := validateUUID(sessionID, "session_id"); err != nil {
+			return nil, err
+		}
+	}
+	access, err := s.repo.CheckUserAccess(ctx, userID, sessionID)
 	if err != nil {
 		return nil, apperr.Internal("Не удалось проверить права пользователя", err)
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/maltira/notely/pkg/apperr"
 	"github.com/maltira/notely/services/identity-service/internal/domain"
 	"github.com/pquerna/otp/totp"
@@ -77,6 +78,51 @@ func TestBug_ConcurrentRefreshOnlyOneSucceeds(t *testing.T) {
 	}
 }
 
+func TestBug_ConcurrentVerifyTwoFactorOnlyOneSucceeds(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _, mail, _ := newTestService(t)
+	meta := domain.ClientMeta{IP: "127.0.0.1", UserAgent: "curl/8.0"}
+
+	user, _, err := svc.Register(ctx, "Eve", "eve@example.com", "Password#1", meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.EnableTwoFactor(ctx, user.ID, domain.TwoFactorEmail, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.EnableTwoFactor(ctx, user.ID, domain.TwoFactorEmail, mail.lastCode); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := svc.Login(ctx, "eve@example.com", "Password#1", meta)
+	if err != nil || !res.TwoFactorRequired {
+		t.Fatalf("expected 2FA challenge, got %+v err=%v", res, err)
+	}
+	code := mail.lastCode
+
+	// два одновременных VerifyTwoFactor на один challenge: списать должен ровно один
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			_, _, errs[idx] = svc.VerifyTwoFactor(ctx, res.ChallengeID, code, meta)
+		}(i)
+	}
+	wg.Wait()
+
+	succeeded := 0
+	for _, e := range errs {
+		if e == nil {
+			succeeded++
+		}
+	}
+	if succeeded != 1 {
+		t.Fatalf("expected exactly 1 concurrent VerifyTwoFactor to succeed, got %d (errs=%v)", succeeded, errs)
+	}
+}
+
 func TestBug_TwoFactorBruteForceAndTOTPReplayBlocked(t *testing.T) {
 	ctx := context.Background()
 	svc, _, store, _, _ := newTestService(t)
@@ -133,6 +179,45 @@ func TestBug_TwoFactorBruteForceAndTOTPReplayBlocked(t *testing.T) {
 	if ae := apperr.FromGRPC(apperr.ToGRPC(err)); ae.HTTPStatus != 401 || ae.Message != "Код истёк или недействителен" {
 		t.Fatalf("expected 401 expired challenge message after burn, got %d %q", ae.HTTPStatus, ae.Message)
 	}
+
+	// 3. 5 неверных попыток DisableTwoFactor дают 429 RATE_LIMITED
+	var disErr error
+	for i := 0; i < 5; i++ {
+		_, disErr = svc.DisableTwoFactor(ctx, user.ID, "password123", "000000")
+	}
+	if disErr == nil || apperr.FromGRPC(apperr.ToGRPC(disErr)).Reason != apperr.ReasonRateLimited {
+		t.Fatalf("expected RATE_LIMITED after 5 wrong DisableTwoFactor codes, got %v", disErr)
+	}
+}
+
+func TestBug_VerifyTwoFactorRejectsMethodMismatch(t *testing.T) {
+	ctx := context.Background()
+	svc, repo, _, mail, _ := newTestService(t)
+	meta := domain.ClientMeta{IP: "127.0.0.1", UserAgent: "curl/8.0"}
+
+	user, _, err := svc.Register(ctx, "Frank", "frank@example.com", "Password#1", meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.EnableTwoFactor(ctx, user.ID, domain.TwoFactorEmail, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.EnableTwoFactor(ctx, user.ID, domain.TwoFactorEmail, mail.lastCode); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.Login(ctx, "frank@example.com", "Password#1", meta)
+	if err != nil || !res.TwoFactorRequired {
+		t.Fatal(err)
+	}
+	code := mail.lastCode
+
+	// пока challenge активен, 2FA у пользователя отключили
+	if err := repo.UpdateTwoFactor(ctx, user.ID, domain.TwoFactorNone, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.VerifyTwoFactor(ctx, res.ChallengeID, code, meta); err == nil {
+		t.Fatal("expected VerifyTwoFactor to reject challenge when user 2FA method changed")
+	}
 }
 
 func TestBug_NoLostUpdateAndStrictValidation(t *testing.T) {
@@ -186,10 +271,15 @@ func TestBug_NoLostUpdateAndStrictValidation(t *testing.T) {
 		t.Fatal("expected error for email with display name")
 	}
 
-	// 5. XSS в avatar_url и description > 500 отклоняются с 400
+	// 5. XSS в avatar_url, несогласованный avatar_media_id при пустом avatar_url и description > 500 -> 400
 	badURL := "javascript:alert(1)"
 	if _, _, err := svc.UpdateProfile(ctx, UpdateProfileInput{UserID: user.ID, AvatarURL: &badURL}); err == nil {
 		t.Fatal("expected error for javascript: avatar_url")
+	}
+	emptyURL := ""
+	mid := uuid.NewString()
+	if _, _, err := svc.UpdateProfile(ctx, UpdateProfileInput{UserID: user.ID, AvatarURL: &emptyURL, AvatarMediaID: &mid}); err == nil {
+		t.Fatal("expected error when avatar_url is empty but avatar_media_id is set")
 	}
 	longDesc := strings.Repeat("ж", 501)
 	if _, _, err := svc.UpdateProfile(ctx, UpdateProfileInput{UserID: user.ID, Description: &longDesc}); err == nil {

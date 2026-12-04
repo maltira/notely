@@ -32,7 +32,7 @@ var validRequestIDRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 // AccessCache описывает кэш статусов доступа и отзывов сессий (реализуется cache.RedisCache).
 type AccessCache interface {
-	CheckAccessAndRevocation(ctx context.Context, userID, sessionID string, tokenIAT int64) (revoked bool, cached *cache.AccessState)
+	CheckAccessAndRevocation(ctx context.Context, userID, sessionID string, tokenIATMs int64) (revoked bool, cached *cache.AccessState, err error)
 	SetAccess(ctx context.Context, userID string, st cache.AccessState, ttl time.Duration)
 }
 
@@ -195,7 +195,8 @@ func AdminOnly() gin.HandlerFunc {
 }
 
 // RequireActiveUser проверяет отзыв сессии в Redis и актуальный статус (!is_block) через кэш + identity-service.
-func RequireActiveUser(rds AccessCache, idClient identityv1.IdentityInternalServiceClient, timeout time.Duration) gin.HandlerFunc {
+// При сбое Redis выполняет fallback-проверку активности сессии напрямую в identity-service (Postgres).
+func RequireActiveUser(rds AccessCache, idClient identityv1.IdentityInternalServiceClient, timeout time.Duration, log *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID := c.GetString(CtxUserID)
 		sessionID := c.GetString(CtxSessionID)
@@ -208,22 +209,42 @@ func RequireActiveUser(rds AccessCache, idClient identityv1.IdentityInternalServ
 		}
 
 		var st *cache.AccessState
+		checkSessionInDB := rds == nil
 		if rds != nil {
-			revoked, cached := rds.CheckAccessAndRevocation(c.Request.Context(), userID, sessionID, tokenIAT)
-			if revoked {
-				code, body := apperr.ToHTTPResponse(apperr.Unauthenticated(apperr.ReasonUnauthorized, "Сессия была завершена"), reqID)
-				c.AbortWithStatusJSON(code, body)
-				return
+			revoked, cached, err := rds.CheckAccessAndRevocation(c.Request.Context(), userID, sessionID, tokenIAT)
+			if err != nil {
+				if log != nil {
+					logger.FromContext(c.Request.Context(), log).Warn("redis access/revocation check failed, falling back to identity-service",
+						slog.String("user_id", userID),
+						slog.String("error", err.Error()),
+					)
+				}
+				checkSessionInDB = true
+			} else {
+				if revoked {
+					code, body := apperr.ToHTTPResponse(apperr.Unauthenticated(apperr.ReasonUnauthorized, "Сессия была завершена"), reqID)
+					c.AbortWithStatusJSON(code, body)
+					return
+				}
+				st = cached
 			}
-			st = cached
 		}
 
 		if st == nil {
 			ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
 			defer cancel()
-			resp, err := idClient.CheckUserAccess(ctx, &identityv1.CheckUserAccessRequest{UserId: userID})
+			req := &identityv1.CheckUserAccessRequest{UserId: userID}
+			if checkSessionInDB {
+				req.SessionId = sessionID
+			}
+			resp, err := idClient.CheckUserAccess(ctx, req)
 			if err != nil {
 				code, body := apperr.ToHTTPResponse(err, reqID)
+				c.AbortWithStatusJSON(code, body)
+				return
+			}
+			if checkSessionInDB && resp.GetExists() && !resp.GetSessionActive() {
+				code, body := apperr.ToHTTPResponse(apperr.Unauthenticated(apperr.ReasonUnauthorized, "Сессия была завершена"), reqID)
 				c.AbortWithStatusJSON(code, body)
 				return
 			}
@@ -236,7 +257,7 @@ func RequireActiveUser(rds AccessCache, idClient identityv1.IdentityInternalServ
 				IsBlock: resp.GetIsBlock(),
 				Role:    role,
 			}
-			if rds != nil && st.Exists {
+			if rds != nil && !checkSessionInDB && st.Exists {
 				rds.SetAccess(c.Request.Context(), userID, *st, 60*time.Second)
 			}
 		}

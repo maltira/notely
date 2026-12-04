@@ -182,6 +182,7 @@ func (h *SettingsHandler) EnableTwoFactor(c *gin.Context) {
 
 type disable2FAReq struct {
 	Password string `json:"password" binding:"required"`
+	Code     string `json:"code"`
 }
 
 func (h *SettingsHandler) DisableTwoFactor(c *gin.Context) {
@@ -194,11 +195,17 @@ func (h *SettingsHandler) DisableTwoFactor(c *gin.Context) {
 	ctx, cancel := grpcCtx(c, h.timeout)
 	defer cancel()
 
-	if _, err := h.identity.DisableTwoFactor(ctx, &identityv1.DisableTwoFactorRequest{
+	resp, err := h.identity.DisableTwoFactor(ctx, &identityv1.DisableTwoFactorRequest{
 		UserId:   c.GetString(middleware.CtxUserID),
 		Password: req.Password,
-	}); err != nil {
+		Code:     strings.TrimSpace(req.Code),
+	})
+	if err != nil {
 		writeError(c, err)
+		return
+	}
+	if resp.GetCodeSent() {
+		c.JSON(http.StatusOK, gin.H{"message": "Код подтверждения отправлен на почту"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "Двухфакторная аутентификация отключена"})

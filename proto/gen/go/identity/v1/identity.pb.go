@@ -1476,6 +1476,7 @@ type DisableTwoFactorRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	Password      string                 `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"`
+	Code          string                 `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1524,8 +1525,16 @@ func (x *DisableTwoFactorRequest) GetPassword() string {
 	return ""
 }
 
+func (x *DisableTwoFactorRequest) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
 type DisableTwoFactorResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	CodeSent      bool                   `protobuf:"varint,1,opt,name=code_sent,json=codeSent,proto3" json:"code_sent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1558,6 +1567,13 @@ func (x *DisableTwoFactorResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use DisableTwoFactorResponse.ProtoReflect.Descriptor instead.
 func (*DisableTwoFactorResponse) Descriptor() ([]byte, []int) {
 	return file_identity_v1_identity_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *DisableTwoFactorResponse) GetCodeSent() bool {
+	if x != nil {
+		return x.CodeSent
+	}
+	return false
 }
 
 type ListSessionsRequest struct {
@@ -3155,6 +3171,7 @@ func (x *GetUsersByIDsResponse) GetUsers() map[string]*UserSummary {
 type CheckUserAccessRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	SessionId     string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3196,11 +3213,19 @@ func (x *CheckUserAccessRequest) GetUserId() string {
 	return ""
 }
 
+func (x *CheckUserAccessRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
 type CheckUserAccessResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Exists        bool                   `protobuf:"varint,1,opt,name=exists,proto3" json:"exists,omitempty"`
 	IsBlock       bool                   `protobuf:"varint,2,opt,name=is_block,json=isBlock,proto3" json:"is_block,omitempty"`
 	Role          UserRole               `protobuf:"varint,3,opt,name=role,proto3,enum=identity.v1.UserRole" json:"role,omitempty"`
+	SessionActive bool                   `protobuf:"varint,4,opt,name=session_active,json=sessionActive,proto3" json:"session_active,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3254,6 +3279,13 @@ func (x *CheckUserAccessResponse) GetRole() UserRole {
 		return x.Role
 	}
 	return UserRole_USER_ROLE_UNSPECIFIED
+}
+
+func (x *CheckUserAccessResponse) GetSessionActive() bool {
+	if x != nil {
+		return x.SessionActive
+	}
+	return false
 }
 
 var File_identity_v1_identity_proto protoreflect.FileDescriptor
@@ -3368,11 +3400,13 @@ const file_identity_v1_identity_proto_rawDesc = "" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x124\n" +
 	"\x06method\x18\x02 \x01(\x0e2\x1c.identity.v1.TwoFactorMethodR\x06method\x12\x12\n" +
 	"\x04code\x18\x03 \x01(\tR\x04code\"\x19\n" +
-	"\x17EnableTwoFactorResponse\"N\n" +
+	"\x17EnableTwoFactorResponse\"b\n" +
 	"\x17DisableTwoFactorRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1a\n" +
-	"\bpassword\x18\x02 \x01(\tR\bpassword\"\x1a\n" +
-	"\x18DisableTwoFactorResponse\"\\\n" +
+	"\bpassword\x18\x02 \x01(\tR\bpassword\x12\x12\n" +
+	"\x04code\x18\x03 \x01(\tR\x04code\"7\n" +
+	"\x18DisableTwoFactorResponse\x12\x1b\n" +
+	"\tcode_sent\x18\x01 \x01(\bR\bcodeSent\"\\\n" +
 	"\x13ListSessionsRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12,\n" +
 	"\x12current_session_id\x18\x02 \x01(\tR\x10currentSessionId\"H\n" +
@@ -3479,13 +3513,16 @@ const file_identity_v1_identity_proto_rawDesc = "" +
 	"\n" +
 	"UsersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12.\n" +
-	"\x05value\x18\x02 \x01(\v2\x18.identity.v1.UserSummaryR\x05value:\x028\x01\"1\n" +
+	"\x05value\x18\x02 \x01(\v2\x18.identity.v1.UserSummaryR\x05value:\x028\x01\"P\n" +
 	"\x16CheckUserAccessRequest\x12\x17\n" +
-	"\auser_id\x18\x01 \x01(\tR\x06userId\"w\n" +
+	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\"\x9e\x01\n" +
 	"\x17CheckUserAccessResponse\x12\x16\n" +
 	"\x06exists\x18\x01 \x01(\bR\x06exists\x12\x19\n" +
 	"\bis_block\x18\x02 \x01(\bR\aisBlock\x12)\n" +
-	"\x04role\x18\x03 \x01(\x0e2\x15.identity.v1.UserRoleR\x04role*\x89\x01\n" +
+	"\x04role\x18\x03 \x01(\x0e2\x15.identity.v1.UserRoleR\x04role\x12%\n" +
+	"\x0esession_active\x18\x04 \x01(\bR\rsessionActive*\x89\x01\n" +
 	"\x0fTwoFactorMethod\x12!\n" +
 	"\x1dTWO_FACTOR_METHOD_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16TWO_FACTOR_METHOD_NONE\x10\x01\x12\x1b\n" +

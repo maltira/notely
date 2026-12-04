@@ -238,7 +238,7 @@ paths:
         '200': { description: 2FA включена или отправлен код }
   /api/v1/settings/2fa/disable:
     post:
-      summary: Отключение 2FA
+      summary: Отключение 2FA (требует пароль и код текущего метода 2FA)
       security: [{ BearerAuth: [] }]
       requestBody:
         required: true
@@ -249,8 +249,9 @@ paths:
               required: [password]
               properties:
                 password: { type: string }
+                code: { type: string, description: "6-значный код TOTP (обязателен) или код из письма (если пусто при email 2FA - отправляется письмо)" }
       responses:
-        '200': { description: 2FA отключена }
+        '200': { description: 2FA отключена или отправлен код подтверждения }
   /api/v1/settings/sessions:
     get:
       summary: Список активных сессий (IP, устройство, время)

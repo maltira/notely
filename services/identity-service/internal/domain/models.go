@@ -38,9 +38,10 @@ type UserSummary struct {
 }
 
 type UserAccess struct {
-	Exists  bool
-	IsBlock bool
-	Role    string
+	Exists        bool
+	IsBlock       bool
+	Role          string
+	SessionActive bool
 }
 
 type Session struct {

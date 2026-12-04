@@ -53,10 +53,14 @@ func (c *RedisCache) Ping(ctx context.Context) error {
 	return c.rdb.Ping(ctx).Err()
 }
 
+const redisOpTimeout = time.Second
+
 // Allow проверяет и увеличивает счётчик rate limit, возвращая allowed и retryAfter в секундах.
 func (c *RedisCache) Allow(ctx context.Context, bucket, subject string, limit int, window time.Duration) (bool, int, error) {
+	opCtx, cancel := context.WithTimeout(ctx, redisOpTimeout)
+	defer cancel()
 	key := fmt.Sprintf("%s%s:%s", prefixRateLimit, bucket, subject)
-	res, err := rateLimitScript.Run(ctx, c.rdb, []string{key}, window.Milliseconds()).Int64Slice()
+	res, err := rateLimitScript.Run(opCtx, c.rdb, []string{key}, window.Milliseconds()).Int64Slice()
 	if err != nil {
 		return true, 0, fmt.Errorf("run rate limit script: %w", err)
 	}
@@ -75,22 +79,36 @@ func (c *RedisCache) Allow(ctx context.Context, bucket, subject string, limit in
 }
 
 // CheckAccessAndRevocation одним Redis pipeline проверяет отзыв сессии/пользователя и кэш доступа.
-func (c *RedisCache) CheckAccessAndRevocation(ctx context.Context, userID, sessionID string, tokenIATMs int64) (revoked bool, cached *AccessState) {
+// При транспортной ошибке Redis возвращает err, чтобы middleware мог проверить сессию в identity-service.
+func (c *RedisCache) CheckAccessAndRevocation(ctx context.Context, userID, sessionID string, tokenIATMs int64) (revoked bool, cached *AccessState, err error) {
+	opCtx, cancel := context.WithTimeout(ctx, redisOpTimeout)
+	defer cancel()
 	pipe := c.rdb.Pipeline()
-	sessCmd := pipe.Exists(ctx, prefixRevokedSess+sessionID)
-	userRevCmd := pipe.Get(ctx, prefixRevokedUser+userID)
-	accessCmd := pipe.Get(ctx, prefixCacheAccess+userID)
-	_, _ = pipe.Exec(ctx)
+	sessCmd := pipe.Exists(opCtx, prefixRevokedSess+sessionID)
+	userRevCmd := pipe.Get(opCtx, prefixRevokedUser+userID)
+	accessCmd := pipe.Get(opCtx, prefixCacheAccess+userID)
+	_, execErr := pipe.Exec(opCtx)
 
-	if sessCmd.Err() == nil && sessCmd.Val() > 0 {
-		return true, nil
+	// redis.Nil в pipeline - нормальное отсутствие ключа, реальные ошибки транспорта пробрасываем наверх
+	if execErr != nil && !errors.Is(execErr, redis.Nil) {
+		return false, nil, fmt.Errorf("redis access/revocation pipeline: %w", execErr)
+	}
+	if sessErr := sessCmd.Err(); sessErr != nil && !errors.Is(sessErr, redis.Nil) {
+		return false, nil, fmt.Errorf("redis session revocation check: %w", sessErr)
+	}
+	if userRevErr := userRevCmd.Err(); userRevErr != nil && !errors.Is(userRevErr, redis.Nil) {
+		return false, nil, fmt.Errorf("redis user revocation check: %w", userRevErr)
+	}
+
+	if sessCmd.Val() > 0 {
+		return true, nil, nil
 	}
 	if userRevCmd.Err() == nil {
 		var rev userRevocation
-		if err := json.Unmarshal([]byte(userRevCmd.Val()), &rev); err == nil {
+		if uErr := json.Unmarshal([]byte(userRevCmd.Val()), &rev); uErr == nil {
 			if rev.KeepSessionID == "" || rev.KeepSessionID != sessionID {
 				if tokenIATMs <= rev.RevokedBeforeMs {
-					return true, nil
+					return true, nil, nil
 				}
 			}
 		}
@@ -98,11 +116,11 @@ func (c *RedisCache) CheckAccessAndRevocation(ctx context.Context, userID, sessi
 
 	if accessCmd.Err() == nil {
 		var st AccessState
-		if err := json.Unmarshal([]byte(accessCmd.Val()), &st); err == nil {
+		if uErr := json.Unmarshal([]byte(accessCmd.Val()), &st); uErr == nil {
 			cached = &st
 		}
 	}
-	return false, cached
+	return false, cached, nil
 }
 
 func (c *RedisCache) SetAccess(ctx context.Context, userID string, st AccessState, ttl time.Duration) {

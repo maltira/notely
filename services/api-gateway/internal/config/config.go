@@ -14,7 +14,6 @@ type Config struct {
 	JWTSecret          string        `env:"JWT_SECRET,required"`
 	GRPCTimeout        time.Duration `env:"GRPC_TIMEOUT" envDefault:"5s"`
 	TrustedProxies     []string      `env:"TRUSTED_PROXIES" envSeparator:","`
-	FrontendURL        string        `env:"FRONTEND_URL" envDefault:"http://localhost:8080"`
 	CORSAllowedOrigins []string      `env:"CORS_ALLOWED_ORIGINS" envSeparator:"," envDefault:"http://localhost:8080,http://localhost:3000"`
 	RateLimitAPI       string        `env:"RATE_LIMIT_API" envDefault:"300/1m"`
 	RateLimitWrite     string        `env:"RATE_LIMIT_WRITE" envDefault:"60/1m"`

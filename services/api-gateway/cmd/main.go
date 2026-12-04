@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -62,9 +63,16 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("parse redis url: %w", err)
 	}
+	redisOpt.DialTimeout = 500 * time.Millisecond
+	redisOpt.ReadTimeout = 500 * time.Millisecond
+	redisOpt.WriteTimeout = 500 * time.Millisecond
+	redisOpt.MaxRetries = 1
 	rdb := redis.NewClient(redisOpt)
 	defer func() { _ = rdb.Close() }()
-	if err := rdb.Ping(ctx).Err(); err != nil {
+	rdsPingCtx, rdsPingCancel := context.WithTimeout(ctx, 5*time.Second)
+	err = rdb.Ping(rdsPingCtx).Err()
+	rdsPingCancel()
+	if err != nil {
 		return fmt.Errorf("ping redis: %w", err)
 	}
 	rdsCache := cache.NewRedisCache(rdb)
@@ -117,7 +125,14 @@ func run() error {
 		middleware.CORS(origins),
 	)
 
+	var shuttingDown atomic.Bool
 	checker := health.NewChecker(2 * time.Second)
+	checker.Add("shutdown", func(context.Context) error {
+		if shuttingDown.Load() {
+			return errors.New("shutting down")
+		}
+		return nil
+	})
 	checker.Add("redis", rdsCache.Ping)
 	checker.Add("identity-service", func(c context.Context) error {
 		resp, err := identityHealthClient.Check(c, &healthpb.HealthCheckRequest{})
@@ -131,7 +146,9 @@ func run() error {
 	})
 	router.GET("/healthz", gin.WrapF(checker.HealthzHandler()))
 	router.GET("/readyz", gin.WrapF(checker.ReadyzHandler()))
-	handler.RegisterSwaggerRoutes(router)
+	if strings.EqualFold(cfg.Env, "development") || strings.EqualFold(cfg.Env, "dev") {
+		handler.RegisterSwaggerRoutes(router)
+	}
 
 	authH := handler.NewAuthHandler(identityClient, cfg.GRPCTimeout, cfg.Env)
 	settingsH := handler.NewSettingsHandler(identityClient, cfg.GRPCTimeout, cfg.Env)
@@ -139,7 +156,7 @@ func run() error {
 
 	optAuthMW := middleware.OptionalAuth(jwtMgr)
 	authMW := middleware.AuthRequired(jwtMgr)
-	activeMW := middleware.RequireActiveUser(rdsCache, identityInternalClient, cfg.GRPCTimeout)
+	activeMW := middleware.RequireActiveUser(rdsCache, identityInternalClient, cfg.GRPCTimeout, log)
 	originMW := middleware.CheckOrigin(origins)
 	apiRateMW := middleware.UserRateLimit(rdsCache, "api", apiLimit, apiWindow, log)
 	writeRateMW := middleware.UserRateLimit(rdsCache, "write", writeLimit, writeWindow, log)
@@ -208,6 +225,7 @@ func run() error {
 	select {
 	case <-ctx.Done():
 		log.Info("shutting down api-gateway")
+		shuttingDown.Store(true)
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		return srv.Shutdown(shutdownCtx)
@@ -232,7 +250,7 @@ func runHealthcheck() error {
 		port = "8000"
 	}
 	client := &http.Client{Timeout: 2 * time.Second}
-	resp, err := client.Get("http://127.0.0.1:" + port + "/healthz")
+	resp, err := client.Get("http://127.0.0.1:" + port + "/readyz")
 	if err != nil {
 		return err
 	}

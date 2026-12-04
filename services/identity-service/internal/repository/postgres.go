@@ -128,51 +128,55 @@ func (r *PostgresRepo) UpdateProfile(ctx context.Context, userID string, patch d
 		curMediaID = patch.AvatarMediaID
 	}
 
-	if _, err := tx.Exec(ctx, `
+	updated, err := scanUser(tx.QueryRow(ctx, `
 		UPDATE users
 		SET name = $2,
 		    description = $3,
 		    avatar_url = $4,
 		    avatar_media_id = $5,
 		    updated_at = now()
-		WHERE id = $1`, userID, curName, curDesc, curAvatarURL, curMediaID,
-	); err != nil {
+		WHERE id = $1
+		RETURNING `+selectUserFields, userID, curName, curDesc, curAvatarURL, curMediaID,
+	))
+	if err != nil {
 		return nil, nil, fmt.Errorf("update profile fields: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, nil, fmt.Errorf("commit update profile tx: %w", err)
 	}
-
-	updated, err := r.GetUserByID(ctx, userID)
-	if err != nil {
-		return nil, nil, err
-	}
 	return updated, prevMediaID, nil
 }
 
 // UpdateEmail обновляет только email пользователя и возвращает актуальную запись.
 func (r *PostgresRepo) UpdateEmail(ctx context.Context, userID, email string) (*domain.User, error) {
-	tag, err := r.pool.Exec(ctx, `
+	u, err := scanUser(r.pool.QueryRow(ctx, `
 		UPDATE users
 		SET email = lower($2), updated_at = now()
-		WHERE id = $1`, userID, email,
-	)
+		WHERE id = $1
+		RETURNING `+selectUserFields, userID, email,
+	))
 	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, ErrNotFound
+		}
 		if isUniqueViolation(err) {
 			return nil, ErrAlreadyExists
 		}
 		return nil, fmt.Errorf("update email: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return nil, ErrNotFound
-	}
-	return r.GetUserByID(ctx, userID)
+	return u, nil
 }
 
-// UpdatePasswordHash обновляет только password_hash пользователя.
-func (r *PostgresRepo) UpdatePasswordHash(ctx context.Context, userID, passwordHash string) error {
-	tag, err := r.pool.Exec(ctx, `
+// UpdatePasswordAndRevokeSessions атомарно обновляет password_hash и отзывает сессии (кроме keepSessionID, если задан).
+func (r *PostgresRepo) UpdatePasswordAndRevokeSessions(ctx context.Context, userID, passwordHash, keepSessionID string) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin update password tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	tag, err := tx.Exec(ctx, `
 		UPDATE users
 		SET password_hash = $2, updated_at = now()
 		WHERE id = $1`, userID, passwordHash,
@@ -182,6 +186,30 @@ func (r *PostgresRepo) UpdatePasswordHash(ctx context.Context, userID, passwordH
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
+	}
+
+	if keepSessionID != "" {
+		if _, err := tx.Exec(ctx, `
+			UPDATE user_sessions
+			SET revoked_at = now()
+			WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL`,
+			userID, keepSessionID,
+		); err != nil {
+			return fmt.Errorf("revoke other sessions on password update: %w", err)
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `
+			UPDATE user_sessions
+			SET revoked_at = now()
+			WHERE user_id = $1 AND revoked_at IS NULL`,
+			userID,
+		); err != nil {
+			return fmt.Errorf("revoke all sessions on password update: %w", err)
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit update password tx: %w", err)
 	}
 	return nil
 }
@@ -202,7 +230,7 @@ func (r *PostgresRepo) UpdateTwoFactor(ctx context.Context, userID, method strin
 	return nil
 }
 
-// AdminUpdateUser атомарно обновляет только админские поля без риска затереть пароль или 2FA.
+// AdminUpdateUser атомарно обновляет админские поля и при блокировке отзывает все активные сессии в той же транзакции.
 func (r *PostgresRepo) AdminUpdateUser(ctx context.Context, userID string, patch domain.AdminUserPatch) (*domain.User, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -242,7 +270,7 @@ func (r *PostgresRepo) AdminUpdateUser(ctx context.Context, userID string, patch
 		curIsBlock = *patch.IsBlock
 	}
 
-	if _, err := tx.Exec(ctx, `
+	updated, err := scanUser(tx.QueryRow(ctx, `
 		UPDATE users
 		SET name = $2,
 		    email = lower($3),
@@ -250,18 +278,31 @@ func (r *PostgresRepo) AdminUpdateUser(ctx context.Context, userID string, patch
 		    role = $5,
 		    is_block = $6,
 		    updated_at = now()
-		WHERE id = $1`, userID, curName, curEmail, curDesc, curRole, curIsBlock,
-	); err != nil {
+		WHERE id = $1
+		RETURNING `+selectUserFields, userID, curName, curEmail, curDesc, curRole, curIsBlock,
+	))
+	if err != nil {
 		if isUniqueViolation(err) {
 			return nil, ErrAlreadyExists
 		}
 		return nil, fmt.Errorf("admin update user: %w", err)
 	}
 
+	if patch.IsBlock != nil && *patch.IsBlock {
+		if _, err := tx.Exec(ctx, `
+			UPDATE user_sessions
+			SET revoked_at = now()
+			WHERE user_id = $1 AND revoked_at IS NULL`,
+			userID,
+		); err != nil {
+			return nil, fmt.Errorf("revoke sessions on block: %w", err)
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit admin update tx: %w", err)
 	}
-	return r.GetUserByID(ctx, userID)
+	return updated, nil
 }
 
 func (r *PostgresRepo) UpdateLastVisit(ctx context.Context, userID string, at time.Time) error {
@@ -342,9 +383,14 @@ func (r *PostgresRepo) ListUsers(ctx context.Context, f domain.ListUsersFilter) 
 	limitIdx := len(args) - 1
 	offsetIdx := len(args)
 
+	orderClause := fmt.Sprintf("%s %s", orderCol, dir)
+	if orderCol != "id" {
+		orderClause += ", id ASC"
+	}
+
 	q := fmt.Sprintf(
-		`SELECT %s FROM users%s ORDER BY %s %s LIMIT $%d OFFSET $%d`,
-		selectUserFields, where, orderCol, dir, limitIdx, offsetIdx,
+		`SELECT %s FROM users%s ORDER BY %s LIMIT $%d OFFSET $%d`,
+		selectUserFields, where, orderClause, limitIdx, offsetIdx,
 	)
 
 	rows, err := r.pool.Query(ctx, q, args...)
@@ -390,8 +436,31 @@ func (r *PostgresRepo) GetUsersByIDs(ctx context.Context, ids []string) (map[str
 	return result, rows.Err()
 }
 
-func (r *PostgresRepo) CheckUserAccess(ctx context.Context, userID string) (*domain.UserAccess, error) {
+func (r *PostgresRepo) CheckUserAccess(ctx context.Context, userID, sessionID string) (*domain.UserAccess, error) {
 	var a domain.UserAccess
+	if sessionID != "" {
+		err := r.pool.QueryRow(ctx, `
+			SELECT u.is_block, u.role,
+			       EXISTS (
+			           SELECT 1 FROM user_sessions s
+			           WHERE s.id = $2
+			             AND s.user_id = u.id
+			             AND s.revoked_at IS NULL
+			             AND s.expires_at > now()
+			       )
+			FROM users u
+			WHERE u.id = $1`, userID, sessionID,
+		).Scan(&a.IsBlock, &a.Role, &a.SessionActive)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return &domain.UserAccess{Exists: false}, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("check user access with session: %w", err)
+		}
+		a.Exists = true
+		return &a, nil
+	}
+
 	err := r.pool.QueryRow(ctx, `
 		SELECT is_block, role
 		FROM users
@@ -404,6 +473,7 @@ func (r *PostgresRepo) CheckUserAccess(ctx context.Context, userID string) (*dom
 		return nil, fmt.Errorf("check user access: %w", err)
 	}
 	a.Exists = true
+	a.SessionActive = true
 	return &a, nil
 }
 

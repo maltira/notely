@@ -15,11 +15,11 @@ const swaggerUIHTML = `<!doctype html>
 <head>
   <meta charset="UTF-8" />
   <title>Notely API — Swagger UI</title>
-  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" />
+  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.18.2/swagger-ui.css" />
 </head>
 <body>
   <div id="swagger-ui"></div>
-  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <script src="https://unpkg.com/swagger-ui-dist@5.18.2/swagger-ui-bundle.js"></script>
   <script>
     window.onload = function () {
       SwaggerUIBundle({ url: '/swagger/openapi.yaml', dom_id: '#swagger-ui' });

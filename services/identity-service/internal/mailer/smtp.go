@@ -2,6 +2,7 @@ package mailer
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"mime"
@@ -20,12 +21,13 @@ type Sender interface {
 	SendPasswordReset(ctx context.Context, toEmail, resetLink, token string) error
 }
 
-// SMTPSender отправляет письма по SMTP с учётом контекста/таймаута и RFC 2047 кодирования Subject.
+// SMTPSender отправляет письма по SMTP с поддержкой STARTTLS/TLS, таймаутов и RFC 2047 Subject.
 type SMTPSender struct {
-	host string
-	port int
-	from string
-	pass string
+	host      string
+	port      int
+	from      string
+	pass      string
+	tlsConfig *tls.Config
 }
 
 func NewSMTPSender(host string, port int, from, pass string) *SMTPSender {
@@ -49,6 +51,23 @@ func (s *SMTPSender) SendPasswordReset(ctx context.Context, toEmail, resetLink, 
 	return s.send(ctx, toEmail, subject, body)
 }
 
+func (s *SMTPSender) buildTLSConfig() *tls.Config {
+	if s.tlsConfig != nil {
+		cfg := s.tlsConfig.Clone()
+		if cfg.ServerName == "" {
+			cfg.ServerName = s.host
+		}
+		if cfg.MinVersion == 0 {
+			cfg.MinVersion = tls.VersionTLS12
+		}
+		return cfg
+	}
+	return &tls.Config{
+		ServerName: s.host,
+		MinVersion: tls.VersionTLS12,
+	}
+}
+
 func (s *SMTPSender) send(ctx context.Context, to, subject, body string) error {
 	if strings.ContainsAny(to, "\r\n") || strings.ContainsAny(s.from, "\r\n") {
 		return errors.New("invalid email header characters")
@@ -63,7 +82,18 @@ func (s *SMTPSender) send(ctx context.Context, to, subject, body string) error {
 	}
 
 	addr := net.JoinHostPort(s.host, strconv.Itoa(s.port))
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+	var conn net.Conn
+	var err error
+	if s.port == 465 {
+		// порт 465 использует implicit TLS
+		dialer := &tls.Dialer{
+			NetDialer: &net.Dialer{},
+			Config:    s.buildTLSConfig(),
+		}
+		conn, err = dialer.DialContext(ctx, "tcp", addr)
+	} else {
+		conn, err = (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+	}
 	if err != nil {
 		return fmt.Errorf("smtp dial %s: %w", addr, err)
 	}
@@ -75,6 +105,14 @@ func (s *SMTPSender) send(ctx context.Context, to, subject, body string) error {
 		return fmt.Errorf("smtp new client: %w", err)
 	}
 	defer func() { _ = client.Close() }()
+
+	if s.port != 465 {
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err := client.StartTLS(s.buildTLSConfig()); err != nil {
+				return fmt.Errorf("smtp starttls: %w", err)
+			}
+		}
+	}
 
 	if s.pass != "" {
 		if err := client.Auth(smtp.PlainAuth("", s.from, s.pass, s.host)); err != nil {

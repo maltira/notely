@@ -80,7 +80,10 @@ func run() error {
 	}
 	defer pool.Close()
 
-	if err := pool.Ping(ctx); err != nil {
+	pgPingCtx, pgPingCancel := context.WithTimeout(ctx, 5*time.Second)
+	err = pool.Ping(pgPingCtx)
+	pgPingCancel()
+	if err != nil {
 		return fmt.Errorf("ping postgres: %w", err)
 	}
 
@@ -88,10 +91,17 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("parse redis url: %w", err)
 	}
+	redisOpt.DialTimeout = 500 * time.Millisecond
+	redisOpt.ReadTimeout = 500 * time.Millisecond
+	redisOpt.WriteTimeout = 500 * time.Millisecond
+	redisOpt.MaxRetries = 1
 	rdb := redis.NewClient(redisOpt)
 	defer func() { _ = rdb.Close() }()
 
-	if err := rdb.Ping(ctx).Err(); err != nil {
+	rdsPingCtx, rdsPingCancel := context.WithTimeout(ctx, 5*time.Second)
+	err = rdb.Ping(rdsPingCtx).Err()
+	rdsPingCancel()
+	if err != nil {
 		return fmt.Errorf("ping redis: %w", err)
 	}
 
