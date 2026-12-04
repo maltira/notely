@@ -8,7 +8,7 @@ replace (
 )
 
 require (
-	github.com/HugoSmits86/nativewebp v1.2.1
+	github.com/chai2010/webp v1.4.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/maltira/notely/pkg v0.0.0-20261203132658-8c0024b4d3d9

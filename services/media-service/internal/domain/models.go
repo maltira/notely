@@ -14,6 +14,7 @@ type Status string
 const (
 	StatusPending  Status = "pending"
 	StatusAttached Status = "attached"
+	StatusDeleting Status = "deleting"
 )
 
 type MediaFile struct {

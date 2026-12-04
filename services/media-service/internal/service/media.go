@@ -2,9 +2,12 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,19 +19,21 @@ import (
 )
 
 const (
-	cleanupBatchSize  = 100
-	cleanupMaxBatches = 100
+	cleanupBatchSize   = 100
+	cleanupMaxBatches  = 100
+	deleteWorkersLimit = 4
 )
 
 type MediaRepository interface {
 	Create(ctx context.Context, f *domain.MediaFile) (*domain.MediaFile, error)
-	Attach(ctx context.Context, ownerID, entityID string, mediaIDs []string) error
+	Attach(ctx context.Context, uploaderID, entityOwnerID, entityID string, purpose domain.Purpose, mediaIDs []string) ([]repository.StoredObject, error)
+	ListByEntityAndIDs(ctx context.Context, ownerID, entityID string, purpose domain.Purpose, mediaIDs []string) ([]repository.StoredObject, error)
 	ListByOwnerAndIDs(ctx context.Context, ownerID string, mediaIDs []string) ([]repository.StoredObject, error)
-	ListByOwner(ctx context.Context, ownerID string) ([]repository.StoredObject, error)
+	ListByOwnerBatch(ctx context.Context, ownerID string, limit int) ([]repository.StoredObject, error)
 	ListByPublication(ctx context.Context, pubID, authorID string, mediaIDs []string) ([]repository.StoredObject, error)
-	ListExpiredPending(ctx context.Context, olderThan time.Time, limit int) ([]repository.StoredObject, error)
+	ClaimExpiredPending(ctx context.Context, olderThan time.Time, limit int) ([]repository.StoredObject, error)
 	DeleteByIDs(ctx context.Context, ids []string) error
-	DeletePendingByIDs(ctx context.Context, ids []string) error
+	DeleteClaimedByIDs(ctx context.Context, ids []string) error
 }
 
 type ObjectStorage interface {
@@ -43,6 +48,7 @@ type MediaService struct {
 	pubsBucket    string
 	publicPrefix  string
 	log           *slog.Logger
+	procSem       chan struct{}
 }
 
 func NewMediaService(
@@ -54,6 +60,7 @@ func NewMediaService(
 	if log == nil {
 		log = slog.Default()
 	}
+	maxConc := min(max(runtime.GOMAXPROCS(0), 1), 4)
 	return &MediaService{
 		repo:          repo,
 		storage:       storage,
@@ -61,6 +68,7 @@ func NewMediaService(
 		pubsBucket:    pubsBucket,
 		publicPrefix:  strings.TrimRight(publicPrefix, "/"),
 		log:           log,
+		procSem:       make(chan struct{}, maxConc),
 	}
 }
 
@@ -73,6 +81,14 @@ func (s *MediaService) UploadMedia(ctx context.Context, ownerID string, purpose 
 	bucket, err := s.bucketForPurpose(purpose)
 	if err != nil {
 		return nil, err
+	}
+
+	// ограничиваем число одновременно декодируемых изображений для защиты от OOM
+	select {
+	case s.procSem <- struct{}{}:
+		defer func() { <-s.procSem }()
+	case <-ctx.Done():
+		return nil, apperr.Unavailable("Сервис обработки изображений перегружен, попробуйте позже", ctx.Err())
 	}
 
 	processed, err := processor.ProcessImage(raw, purpose)
@@ -97,8 +113,11 @@ func (s *MediaService) UploadMedia(ctx context.Context, ownerID string, purpose 
 		SizeBytes: processed.SizeBytes,
 	})
 	if err != nil {
-		// компенсируем неудачную запись в БД, чтобы не оставлять осиротевший объект в MinIO
-		if rmErr := s.storage.RemoveObject(ctx, bucket, objectKey); rmErr != nil {
+		// компенсируем неудачную запись в БД независимым контекстом, чтобы отменённый ctx не сорвал откат MinIO
+		rmCtx, rmCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		rmErr := s.storage.RemoveObject(rmCtx, bucket, objectKey)
+		rmCancel()
+		if rmErr != nil {
 			logger.FromContext(ctx, s.log).Warn("failed to rollback object in storage after db error",
 				slog.String("bucket", bucket),
 				slog.String("object_key", objectKey),
@@ -112,7 +131,49 @@ func (s *MediaService) UploadMedia(ctx context.Context, ownerID string, purpose 
 	return created, nil
 }
 
-func (s *MediaService) AttachMedia(ctx context.Context, ownerID, entityID string, mediaIDs []string) error {
+func (s *MediaService) AttachMedia(ctx context.Context, uploaderID, entityOwnerID, entityID string, purpose domain.Purpose, mediaIDs []string) (map[string]string, error) {
+	uid, err := parseUUID(uploaderID, "owner_id")
+	if err != nil {
+		return nil, err
+	}
+	eOwnerID := uid
+	if strings.TrimSpace(entityOwnerID) != "" {
+		eOwnerID, err = parseUUID(entityOwnerID, "entity_owner_id")
+		if err != nil {
+			return nil, err
+		}
+	}
+	eid, err := parseUUID(entityID, "entity_id")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.bucketForPurpose(purpose); err != nil {
+		return nil, err
+	}
+	ids, err := normalizeUUIDs(mediaIDs, "media_ids")
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return map[string]string{}, nil
+	}
+
+	objects, err := s.repo.Attach(ctx, uid, eOwnerID, eid, purpose, ids)
+	if err != nil {
+		if errors.Is(err, repository.ErrInvalidMediaAttach) {
+			return nil, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Один или несколько медиафайлов недоступны для привязки")
+		}
+		return nil, apperr.Internal("Не удалось привязать медиафайлы", err)
+	}
+
+	urls := make(map[string]string, len(objects))
+	for _, obj := range objects {
+		urls[obj.ID] = s.buildPublicURL(obj.Bucket, obj.ObjectKey)
+	}
+	return urls, nil
+}
+
+func (s *MediaService) DetachMedia(ctx context.Context, ownerID, entityID string, purpose domain.Purpose, mediaIDs []string) error {
 	uid, err := parseUUID(ownerID, "owner_id")
 	if err != nil {
 		return err
@@ -121,22 +182,7 @@ func (s *MediaService) AttachMedia(ctx context.Context, ownerID, entityID string
 	if err != nil {
 		return err
 	}
-	ids, err := normalizeUUIDs(mediaIDs, "media_ids")
-	if err != nil {
-		return err
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	if err := s.repo.Attach(ctx, uid, eid, ids); err != nil {
-		return apperr.Internal("Не удалось привязать медиафайлы", err)
-	}
-	return nil
-}
-
-func (s *MediaService) DetachMedia(ctx context.Context, ownerID string, mediaIDs []string) error {
-	uid, err := parseUUID(ownerID, "owner_id")
-	if err != nil {
+	if _, err := s.bucketForPurpose(purpose); err != nil {
 		return err
 	}
 	ids, err := normalizeUUIDs(mediaIDs, "media_ids")
@@ -147,30 +193,44 @@ func (s *MediaService) DetachMedia(ctx context.Context, ownerID string, mediaIDs
 		return nil
 	}
 
-	objects, err := s.repo.ListByOwnerAndIDs(ctx, uid, ids)
+	objects, err := s.repo.ListByEntityAndIDs(ctx, uid, eid, purpose, ids)
 	if err != nil {
 		return apperr.Internal("Не удалось получить медиафайлы для удаления", err)
 	}
-	if err := s.removeObjectsAndRows(ctx, objects, false); err != nil {
+	if err := s.removeObjectsAndRows(ctx, objects); err != nil {
 		return apperr.Internal("Не удалось удалить отвязанные медиафайлы", err)
 	}
 	return nil
 }
 
 func (s *MediaService) DeleteMedia(ctx context.Context, ownerID, mediaID string) error {
-	if _, err := parseUUID(mediaID, "media_id"); err != nil {
+	uid, err := parseUUID(ownerID, "owner_id")
+	if err != nil {
 		return err
 	}
-	return s.DetachMedia(ctx, ownerID, []string{mediaID})
+	mid, err := parseUUID(mediaID, "media_id")
+	if err != nil {
+		return err
+	}
+	objects, err := s.repo.ListByOwnerAndIDs(ctx, uid, []string{mid})
+	if err != nil {
+		return apperr.Internal("Не удалось получить медиафайл для удаления", err)
+	}
+	if err := s.removeObjectsAndRows(ctx, objects); err != nil {
+		return apperr.Internal("Не удалось удалить медиафайл", err)
+	}
+	return nil
 }
 
 func (s *MediaService) HandlePublicationDeleted(ctx context.Context, pubID, authorID string, mediaIDs []string) error {
 	pid, err := uuid.Parse(pubID)
 	if err != nil {
+		logger.FromContext(ctx, s.log).Warn("skipping publication.deleted with invalid publication_id", slog.String("publication_id", pubID))
 		return nil
 	}
 	aid, err := uuid.Parse(authorID)
 	if err != nil {
+		logger.FromContext(ctx, s.log).Warn("skipping publication.deleted with invalid author_id", slog.String("author_id", authorID))
 		return nil
 	}
 	validIDs := filterValidUUIDs(mediaIDs)
@@ -179,22 +239,37 @@ func (s *MediaService) HandlePublicationDeleted(ctx context.Context, pubID, auth
 	if err != nil {
 		return err
 	}
-	return s.removeObjectsAndRows(ctx, objects, false)
+	return s.removeObjectsAndRows(ctx, objects)
 }
 
 func (s *MediaService) HandleUserDeleted(ctx context.Context, userID string) error {
 	uid, err := uuid.Parse(userID)
 	if err != nil {
+		logger.FromContext(ctx, s.log).Warn("skipping user.deleted with invalid user_id", slog.String("user_id", userID))
 		return nil
 	}
-	objects, err := s.repo.ListByOwner(ctx, uid.String())
-	if err != nil {
-		return err
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		objects, err := s.repo.ListByOwnerBatch(ctx, uid.String(), cleanupBatchSize)
+		if err != nil {
+			return err
+		}
+		if len(objects) == 0 {
+			return nil
+		}
+		if err := s.removeObjectsAndRows(ctx, objects); err != nil {
+			return err
+		}
+		if len(objects) < cleanupBatchSize {
+			return nil
+		}
 	}
-	return s.removeObjectsAndRows(ctx, objects, false)
 }
 
-// CleanupExpiredPending удаляет просроченные непривязанные (pending) файлы из MinIO и БД.
+// CleanupExpiredPending атомарно резервирует просроченные pending-файлы в статус 'deleting',
+// затем удаляет их из MinIO и БД.
 func (s *MediaService) CleanupExpiredPending(ctx context.Context, ttl time.Duration) (int, error) {
 	cutoff := time.Now().UTC().Add(-ttl)
 	totalRemoved := 0
@@ -202,7 +277,7 @@ func (s *MediaService) CleanupExpiredPending(ctx context.Context, ttl time.Durat
 		if ctx.Err() != nil {
 			return totalRemoved, ctx.Err()
 		}
-		objects, err := s.repo.ListExpiredPending(ctx, cutoff, cleanupBatchSize)
+		objects, err := s.repo.ClaimExpiredPending(ctx, cutoff, cleanupBatchSize)
 		if err != nil {
 			return totalRemoved, err
 		}
@@ -211,8 +286,11 @@ func (s *MediaService) CleanupExpiredPending(ctx context.Context, ttl time.Durat
 		}
 		removed, rmErr := s.removeObjects(ctx, objects)
 		if len(removed) > 0 {
-			if err := s.repo.DeletePendingByIDs(ctx, removed); err != nil {
-				return totalRemoved, err
+			dbCtx, dbCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			dbErr := s.repo.DeleteClaimedByIDs(dbCtx, removed)
+			dbCancel()
+			if dbErr != nil {
+				return totalRemoved, dbErr
 			}
 			totalRemoved += len(removed)
 		}
@@ -226,18 +304,16 @@ func (s *MediaService) CleanupExpiredPending(ctx context.Context, ttl time.Durat
 	return totalRemoved, nil
 }
 
-func (s *MediaService) removeObjectsAndRows(ctx context.Context, objects []repository.StoredObject, pendingOnly bool) error {
+func (s *MediaService) removeObjectsAndRows(ctx context.Context, objects []repository.StoredObject) error {
 	if len(objects) == 0 {
 		return nil
 	}
 	removed, rmErr := s.removeObjects(ctx, objects)
 	if len(removed) > 0 {
-		var dbErr error
-		if pendingOnly {
-			dbErr = s.repo.DeletePendingByIDs(ctx, removed)
-		} else {
-			dbErr = s.repo.DeleteByIDs(ctx, removed)
-		}
+		// фиксируем удаление уже убранных из MinIO строк даже если ctx был отменён при shutdown
+		dbCtx, dbCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		dbErr := s.repo.DeleteByIDs(dbCtx, removed)
+		dbCancel()
 		if dbErr != nil {
 			return dbErr
 		}
@@ -246,9 +322,11 @@ func (s *MediaService) removeObjectsAndRows(ctx context.Context, objects []repos
 }
 
 func (s *MediaService) removeObjects(ctx context.Context, objects []repository.StoredObject) ([]string, error) {
-	removed := make([]string, 0, len(objects))
-	var firstErr error
-	for _, obj := range objects {
+	if len(objects) == 0 {
+		return nil, nil
+	}
+	if len(objects) == 1 {
+		obj := objects[0]
 		if err := s.storage.RemoveObject(ctx, obj.Bucket, obj.ObjectKey); err != nil {
 			logger.FromContext(ctx, s.log).Error("failed to remove object from storage",
 				slog.String("media_id", obj.ID),
@@ -256,13 +334,44 @@ func (s *MediaService) removeObjects(ctx context.Context, objects []repository.S
 				slog.String("object_key", obj.ObjectKey),
 				slog.String("error", err.Error()),
 			)
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
+			return nil, err
 		}
-		removed = append(removed, obj.ID)
+		return []string{obj.ID}, nil
 	}
+
+	var (
+		mu       sync.Mutex
+		wg       sync.WaitGroup
+		removed  = make([]string, 0, len(objects))
+		firstErr error
+		sem      = make(chan struct{}, deleteWorkersLimit)
+	)
+	for _, obj := range objects {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(o repository.StoredObject) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := s.storage.RemoveObject(ctx, o.Bucket, o.ObjectKey); err != nil {
+				logger.FromContext(ctx, s.log).Error("failed to remove object from storage",
+					slog.String("media_id", o.ID),
+					slog.String("bucket", o.Bucket),
+					slog.String("object_key", o.ObjectKey),
+					slog.String("error", err.Error()),
+				)
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
+				return
+			}
+			mu.Lock()
+			removed = append(removed, o.ID)
+			mu.Unlock()
+		}(obj)
+	}
+	wg.Wait()
 	return removed, firstErr
 }
 

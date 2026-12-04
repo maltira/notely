@@ -4,6 +4,8 @@ ARG GOPROXY=https://proxy.golang.org,direct
 ARG GOSUMDB=sum.golang.org
 ENV GOPROXY=${GOPROXY} GOSUMDB=${GOSUMDB}
 
+RUN apk add --no-cache gcc musl-dev
+
 WORKDIR /src
 
 COPY pkg/go.mod pkg/go.sum ./pkg/
@@ -19,7 +21,7 @@ COPY services/media-service ./services/media-service
 
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    cd services/media-service && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/media ./cmd/main.go
+    cd services/media-service && CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/media ./cmd/main.go
 
 FROM alpine:3.21
 

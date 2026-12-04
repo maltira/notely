@@ -204,7 +204,7 @@ func run() error {
 	}()
 	select {
 	case <-bgDone:
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		log.Warn("timed out waiting for background workers shutdown")
 	}
 	return serveErr

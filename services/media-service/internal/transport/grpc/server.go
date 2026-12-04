@@ -48,14 +48,23 @@ func (s *Server) UploadMedia(ctx context.Context, req *mediav1.UploadMediaReques
 }
 
 func (s *InternalServer) AttachMedia(ctx context.Context, req *mediav1.AttachMediaRequest) (*mediav1.AttachMediaResponse, error) {
-	if err := s.svc.AttachMedia(ctx, req.GetOwnerId(), req.GetEntityId(), req.GetMediaIds()); err != nil {
+	purpose, ok := fromProtoPurpose(req.GetPurpose())
+	if !ok {
+		return nil, apperr.ToGRPC(apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Укажите назначение файла: avatar или publication"))
+	}
+	urls, err := s.svc.AttachMedia(ctx, req.GetOwnerId(), req.GetEntityOwnerId(), req.GetEntityId(), purpose, req.GetMediaIds())
+	if err != nil {
 		return nil, apperr.ToGRPC(err)
 	}
-	return &mediav1.AttachMediaResponse{}, nil
+	return &mediav1.AttachMediaResponse{Urls: urls}, nil
 }
 
 func (s *InternalServer) DetachMedia(ctx context.Context, req *mediav1.DetachMediaRequest) (*mediav1.DetachMediaResponse, error) {
-	if err := s.svc.DetachMedia(ctx, req.GetOwnerId(), req.GetMediaIds()); err != nil {
+	purpose, ok := fromProtoPurpose(req.GetPurpose())
+	if !ok {
+		return nil, apperr.ToGRPC(apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Укажите назначение файла: avatar или publication"))
+	}
+	if err := s.svc.DetachMedia(ctx, req.GetOwnerId(), req.GetEntityId(), purpose, req.GetMediaIds()); err != nil {
 		return nil, apperr.ToGRPC(err)
 	}
 	return &mediav1.DetachMediaResponse{}, nil
