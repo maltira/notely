@@ -263,6 +263,8 @@ type AttachMediaRequest struct {
 	OwnerId       string                 `protobuf:"bytes,1,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
 	EntityId      string                 `protobuf:"bytes,2,opt,name=entity_id,json=entityId,proto3" json:"entity_id,omitempty"`
 	MediaIds      []string               `protobuf:"bytes,3,rep,name=media_ids,json=mediaIds,proto3" json:"media_ids,omitempty"`
+	Purpose       MediaPurpose           `protobuf:"varint,4,opt,name=purpose,proto3,enum=media.v1.MediaPurpose" json:"purpose,omitempty"`
+	EntityOwnerId string                 `protobuf:"bytes,5,opt,name=entity_owner_id,json=entityOwnerId,proto3" json:"entity_owner_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -318,8 +320,23 @@ func (x *AttachMediaRequest) GetMediaIds() []string {
 	return nil
 }
 
+func (x *AttachMediaRequest) GetPurpose() MediaPurpose {
+	if x != nil {
+		return x.Purpose
+	}
+	return MediaPurpose_MEDIA_PURPOSE_UNSPECIFIED
+}
+
+func (x *AttachMediaRequest) GetEntityOwnerId() string {
+	if x != nil {
+		return x.EntityOwnerId
+	}
+	return ""
+}
+
 type AttachMediaResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Urls          map[string]string      `protobuf:"bytes,1,rep,name=urls,proto3" json:"urls,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -354,10 +371,19 @@ func (*AttachMediaResponse) Descriptor() ([]byte, []int) {
 	return file_media_v1_media_proto_rawDescGZIP(), []int{4}
 }
 
+func (x *AttachMediaResponse) GetUrls() map[string]string {
+	if x != nil {
+		return x.Urls
+	}
+	return nil
+}
+
 type DetachMediaRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	OwnerId       string                 `protobuf:"bytes,1,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
 	MediaIds      []string               `protobuf:"bytes,2,rep,name=media_ids,json=mediaIds,proto3" json:"media_ids,omitempty"`
+	EntityId      string                 `protobuf:"bytes,3,opt,name=entity_id,json=entityId,proto3" json:"entity_id,omitempty"`
+	Purpose       MediaPurpose           `protobuf:"varint,4,opt,name=purpose,proto3,enum=media.v1.MediaPurpose" json:"purpose,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -404,6 +430,20 @@ func (x *DetachMediaRequest) GetMediaIds() []string {
 		return x.MediaIds
 	}
 	return nil
+}
+
+func (x *DetachMediaRequest) GetEntityId() string {
+	if x != nil {
+		return x.EntityId
+	}
+	return ""
+}
+
+func (x *DetachMediaRequest) GetPurpose() MediaPurpose {
+	if x != nil {
+		return x.Purpose
+	}
+	return MediaPurpose_MEDIA_PURPOSE_UNSPECIFIED
 }
 
 type DetachMediaResponse struct {
@@ -548,15 +588,23 @@ const file_media_v1_media_proto_rawDesc = "" +
 	"\bfilename\x18\x03 \x01(\tR\bfilename\x12\x18\n" +
 	"\acontent\x18\x04 \x01(\fR\acontent\">\n" +
 	"\x13UploadMediaResponse\x12'\n" +
-	"\x04file\x18\x01 \x01(\v2\x13.media.v1.MediaFileR\x04file\"i\n" +
+	"\x04file\x18\x01 \x01(\v2\x13.media.v1.MediaFileR\x04file\"\xc3\x01\n" +
 	"\x12AttachMediaRequest\x12\x19\n" +
 	"\bowner_id\x18\x01 \x01(\tR\aownerId\x12\x1b\n" +
 	"\tentity_id\x18\x02 \x01(\tR\bentityId\x12\x1b\n" +
-	"\tmedia_ids\x18\x03 \x03(\tR\bmediaIds\"\x15\n" +
-	"\x13AttachMediaResponse\"L\n" +
+	"\tmedia_ids\x18\x03 \x03(\tR\bmediaIds\x120\n" +
+	"\apurpose\x18\x04 \x01(\x0e2\x16.media.v1.MediaPurposeR\apurpose\x12&\n" +
+	"\x0fentity_owner_id\x18\x05 \x01(\tR\rentityOwnerId\"\x8b\x01\n" +
+	"\x13AttachMediaResponse\x12;\n" +
+	"\x04urls\x18\x01 \x03(\v2'.media.v1.AttachMediaResponse.UrlsEntryR\x04urls\x1a7\n" +
+	"\tUrlsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x9b\x01\n" +
 	"\x12DetachMediaRequest\x12\x19\n" +
 	"\bowner_id\x18\x01 \x01(\tR\aownerId\x12\x1b\n" +
-	"\tmedia_ids\x18\x02 \x03(\tR\bmediaIds\"\x15\n" +
+	"\tmedia_ids\x18\x02 \x03(\tR\bmediaIds\x12\x1b\n" +
+	"\tentity_id\x18\x03 \x01(\tR\bentityId\x120\n" +
+	"\apurpose\x18\x04 \x01(\x0e2\x16.media.v1.MediaPurposeR\apurpose\"\x15\n" +
 	"\x13DetachMediaResponse\"J\n" +
 	"\x12DeleteMediaRequest\x12\x19\n" +
 	"\bowner_id\x18\x01 \x01(\tR\aownerId\x12\x19\n" +
@@ -586,7 +634,7 @@ func file_media_v1_media_proto_rawDescGZIP() []byte {
 }
 
 var file_media_v1_media_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_media_v1_media_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_media_v1_media_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_media_v1_media_proto_goTypes = []any{
 	(MediaPurpose)(0),           // 0: media.v1.MediaPurpose
 	(*MediaFile)(nil),           // 1: media.v1.MediaFile
@@ -598,24 +646,28 @@ var file_media_v1_media_proto_goTypes = []any{
 	(*DetachMediaResponse)(nil), // 7: media.v1.DetachMediaResponse
 	(*DeleteMediaRequest)(nil),  // 8: media.v1.DeleteMediaRequest
 	(*DeleteMediaResponse)(nil), // 9: media.v1.DeleteMediaResponse
+	nil,                         // 10: media.v1.AttachMediaResponse.UrlsEntry
 }
 var file_media_v1_media_proto_depIdxs = []int32{
-	0, // 0: media.v1.MediaFile.purpose:type_name -> media.v1.MediaPurpose
-	0, // 1: media.v1.UploadMediaRequest.purpose:type_name -> media.v1.MediaPurpose
-	1, // 2: media.v1.UploadMediaResponse.file:type_name -> media.v1.MediaFile
-	2, // 3: media.v1.MediaService.UploadMedia:input_type -> media.v1.UploadMediaRequest
-	4, // 4: media.v1.MediaInternalService.AttachMedia:input_type -> media.v1.AttachMediaRequest
-	6, // 5: media.v1.MediaInternalService.DetachMedia:input_type -> media.v1.DetachMediaRequest
-	8, // 6: media.v1.MediaInternalService.DeleteMedia:input_type -> media.v1.DeleteMediaRequest
-	3, // 7: media.v1.MediaService.UploadMedia:output_type -> media.v1.UploadMediaResponse
-	5, // 8: media.v1.MediaInternalService.AttachMedia:output_type -> media.v1.AttachMediaResponse
-	7, // 9: media.v1.MediaInternalService.DetachMedia:output_type -> media.v1.DetachMediaResponse
-	9, // 10: media.v1.MediaInternalService.DeleteMedia:output_type -> media.v1.DeleteMediaResponse
-	7, // [7:11] is the sub-list for method output_type
-	3, // [3:7] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	0,  // 0: media.v1.MediaFile.purpose:type_name -> media.v1.MediaPurpose
+	0,  // 1: media.v1.UploadMediaRequest.purpose:type_name -> media.v1.MediaPurpose
+	1,  // 2: media.v1.UploadMediaResponse.file:type_name -> media.v1.MediaFile
+	0,  // 3: media.v1.AttachMediaRequest.purpose:type_name -> media.v1.MediaPurpose
+	10, // 4: media.v1.AttachMediaResponse.urls:type_name -> media.v1.AttachMediaResponse.UrlsEntry
+	0,  // 5: media.v1.DetachMediaRequest.purpose:type_name -> media.v1.MediaPurpose
+	2,  // 6: media.v1.MediaService.UploadMedia:input_type -> media.v1.UploadMediaRequest
+	4,  // 7: media.v1.MediaInternalService.AttachMedia:input_type -> media.v1.AttachMediaRequest
+	6,  // 8: media.v1.MediaInternalService.DetachMedia:input_type -> media.v1.DetachMediaRequest
+	8,  // 9: media.v1.MediaInternalService.DeleteMedia:input_type -> media.v1.DeleteMediaRequest
+	3,  // 10: media.v1.MediaService.UploadMedia:output_type -> media.v1.UploadMediaResponse
+	5,  // 11: media.v1.MediaInternalService.AttachMedia:output_type -> media.v1.AttachMediaResponse
+	7,  // 12: media.v1.MediaInternalService.DetachMedia:output_type -> media.v1.DetachMediaResponse
+	9,  // 13: media.v1.MediaInternalService.DeleteMedia:output_type -> media.v1.DeleteMediaResponse
+	10, // [10:14] is the sub-list for method output_type
+	6,  // [6:10] is the sub-list for method input_type
+	6,  // [6:6] is the sub-list for extension type_name
+	6,  // [6:6] is the sub-list for extension extendee
+	0,  // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_media_v1_media_proto_init() }
@@ -629,7 +681,7 @@ func file_media_v1_media_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_media_v1_media_proto_rawDesc), len(file_media_v1_media_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   9,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   2,
 		},
