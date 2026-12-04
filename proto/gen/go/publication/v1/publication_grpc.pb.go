@@ -30,7 +30,6 @@ const (
 	PublicationService_SetFavorite_FullMethodName               = "/publication.v1.PublicationService/SetFavorite"
 	PublicationService_CheckFavoritesBatch_FullMethodName       = "/publication.v1.PublicationService/CheckFavoritesBatch"
 	PublicationService_ListFavorites_FullMethodName             = "/publication.v1.PublicationService/ListFavorites"
-	PublicationService_ListTutorials_FullMethodName             = "/publication.v1.PublicationService/ListTutorials"
 )
 
 // PublicationServiceClient is the client API for PublicationService service.
@@ -48,7 +47,6 @@ type PublicationServiceClient interface {
 	SetFavorite(ctx context.Context, in *SetFavoriteRequest, opts ...grpc.CallOption) (*SetFavoriteResponse, error)
 	CheckFavoritesBatch(ctx context.Context, in *CheckFavoritesBatchRequest, opts ...grpc.CallOption) (*CheckFavoritesBatchResponse, error)
 	ListFavorites(ctx context.Context, in *ListFavoritesRequest, opts ...grpc.CallOption) (*ListFavoritesResponse, error)
-	ListTutorials(ctx context.Context, in *ListTutorialsRequest, opts ...grpc.CallOption) (*ListTutorialsResponse, error)
 }
 
 type publicationServiceClient struct {
@@ -169,16 +167,6 @@ func (c *publicationServiceClient) ListFavorites(ctx context.Context, in *ListFa
 	return out, nil
 }
 
-func (c *publicationServiceClient) ListTutorials(ctx context.Context, in *ListTutorialsRequest, opts ...grpc.CallOption) (*ListTutorialsResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListTutorialsResponse)
-	err := c.cc.Invoke(ctx, PublicationService_ListTutorials_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // PublicationServiceServer is the server API for PublicationService service.
 // All implementations must embed UnimplementedPublicationServiceServer
 // for forward compatibility.
@@ -194,7 +182,6 @@ type PublicationServiceServer interface {
 	SetFavorite(context.Context, *SetFavoriteRequest) (*SetFavoriteResponse, error)
 	CheckFavoritesBatch(context.Context, *CheckFavoritesBatchRequest) (*CheckFavoritesBatchResponse, error)
 	ListFavorites(context.Context, *ListFavoritesRequest) (*ListFavoritesResponse, error)
-	ListTutorials(context.Context, *ListTutorialsRequest) (*ListTutorialsResponse, error)
 	mustEmbedUnimplementedPublicationServiceServer()
 }
 
@@ -237,9 +224,6 @@ func (UnimplementedPublicationServiceServer) CheckFavoritesBatch(context.Context
 }
 func (UnimplementedPublicationServiceServer) ListFavorites(context.Context, *ListFavoritesRequest) (*ListFavoritesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListFavorites not implemented")
-}
-func (UnimplementedPublicationServiceServer) ListTutorials(context.Context, *ListTutorialsRequest) (*ListTutorialsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ListTutorials not implemented")
 }
 func (UnimplementedPublicationServiceServer) mustEmbedUnimplementedPublicationServiceServer() {}
 func (UnimplementedPublicationServiceServer) testEmbeddedByValue()                            {}
@@ -460,24 +444,6 @@ func _PublicationService_ListFavorites_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
-func _PublicationService_ListTutorials_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListTutorialsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(PublicationServiceServer).ListTutorials(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: PublicationService_ListTutorials_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(PublicationServiceServer).ListTutorials(ctx, req.(*ListTutorialsRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 // PublicationService_ServiceDesc is the grpc.ServiceDesc for PublicationService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -528,10 +494,6 @@ var PublicationService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListFavorites",
 			Handler:    _PublicationService_ListFavorites_Handler,
-		},
-		{
-			MethodName: "ListTutorials",
-			Handler:    _PublicationService_ListTutorials_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

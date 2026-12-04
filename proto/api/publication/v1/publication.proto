@@ -19,18 +19,9 @@ message CategoryGroup {
 }
 
 message PublicationCategory {
-  string id = 1;
-  string category_id = 2;
-  string name = 3;
-  string background_color = 4;
-  string text_color = 5;
-  int32 display_order = 6;
-}
-
-message PublicationCategoryInput {
-  string name = 1;
-  string background_color = 2;
-  string text_color = 3;
+  string category_id = 1;
+  string name = 2;
+  int32 display_order = 3;
 }
 
 message Publication {
@@ -40,23 +31,12 @@ message Publication {
   // сериализованный json-документ tiptap
   bytes content_json = 4;
   string plain_text = 5;
-  string background_color = 6;
-  bool is_draft = 7;
-  int64 favorites_count = 8;
-  repeated string media_ids = 9;
-  repeated PublicationCategory categories = 10;
-  google.protobuf.Timestamp created_at = 11;
-  google.protobuf.Timestamp updated_at = 12;
-}
-
-message Tutorial {
-  string id = 1;
-  string title = 2;
-  string description = 3;
-  string tutorial_type = 4;
-  string duration = 5;
-  string image = 6;
-  string button_text = 7;
+  bool is_draft = 6;
+  int64 favorites_count = 7;
+  repeated string media_ids = 8;
+  repeated PublicationCategory categories = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
 }
 
 service PublicationService {
@@ -74,18 +54,15 @@ service PublicationService {
   rpc SetFavorite(SetFavoriteRequest) returns (SetFavoriteResponse);
   rpc CheckFavoritesBatch(CheckFavoritesBatchRequest) returns (CheckFavoritesBatchResponse);
   rpc ListFavorites(ListFavoritesRequest) returns (ListFavoritesResponse);
-
-  rpc ListTutorials(ListTutorialsRequest) returns (ListTutorialsResponse);
 }
 
 message CreatePublicationRequest {
   string user_id = 1;
   string title = 2;
   bytes content_json = 3;
-  string background_color = 4;
-  bool is_draft = 5;
-  repeated PublicationCategoryInput categories = 6;
-  repeated string media_ids = 7;
+  bool is_draft = 4;
+  repeated string categories = 5;
+  repeated string media_ids = 6;
 }
 
 message CreatePublicationResponse {
@@ -98,13 +75,12 @@ message UpdatePublicationRequest {
   bool is_admin = 3;
   optional string title = 4;
   optional bytes content_json = 5;
-  optional string background_color = 6;
-  optional bool is_draft = 7;
-  bool replace_categories = 8;
-  repeated PublicationCategoryInput categories = 9;
-  bool replace_media = 10;
-  repeated string media_ids = 11;
-  bool is_autosave = 12;
+  optional bool is_draft = 6;
+  bool replace_categories = 7;
+  repeated string categories = 8;
+  bool replace_media = 9;
+  repeated string media_ids = 10;
+  bool is_autosave = 11;
 }
 
 message UpdatePublicationResponse {
@@ -202,10 +178,4 @@ message ListFavoritesRequest {
 message ListFavoritesResponse {
   repeated Publication publications = 1;
   common.v1.PaginationResponse pagination = 2;
-}
-
-message ListTutorialsRequest {}
-
-message ListTutorialsResponse {
-  repeated Tutorial tutorials = 1;
 }

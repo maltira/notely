@@ -8,10 +8,9 @@ import "google/protobuf/timestamp.proto";
 option go_package = "github.com/maltira/notely/proto/gen/go/subscription/v1;subscriptionv1";
 
 message SubscriptionItem {
-  string id = 1;
-  string user_id = 2;
-  string target_id = 3;
-  google.protobuf.Timestamp created_at = 4;
+  string user_id = 1;
+  string target_id = 2;
+  google.protobuf.Timestamp created_at = 3;
 }
 
 service SubscriptionService {
