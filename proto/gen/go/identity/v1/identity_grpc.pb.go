@@ -38,15 +38,12 @@ const (
 	IdentityService_ChangeEmail_FullMethodName          = "/identity.v1.IdentityService/ChangeEmail"
 	IdentityService_ChangePassword_FullMethodName       = "/identity.v1.IdentityService/ChangePassword"
 	IdentityService_DeleteAccount_FullMethodName        = "/identity.v1.IdentityService/DeleteAccount"
-	IdentityService_GetPreferences_FullMethodName       = "/identity.v1.IdentityService/GetPreferences"
-	IdentityService_UpdatePreferences_FullMethodName    = "/identity.v1.IdentityService/UpdatePreferences"
 	IdentityService_ListUsers_FullMethodName            = "/identity.v1.IdentityService/ListUsers"
 	IdentityService_GetUserByID_FullMethodName          = "/identity.v1.IdentityService/GetUserByID"
 	IdentityService_AdminCreateUser_FullMethodName      = "/identity.v1.IdentityService/AdminCreateUser"
 	IdentityService_AdminUpdateUser_FullMethodName      = "/identity.v1.IdentityService/AdminUpdateUser"
 	IdentityService_AdminSetUserBlock_FullMethodName    = "/identity.v1.IdentityService/AdminSetUserBlock"
 	IdentityService_AdminDeleteUser_FullMethodName      = "/identity.v1.IdentityService/AdminDeleteUser"
-	IdentityService_ListGroups_FullMethodName           = "/identity.v1.IdentityService/ListGroups"
 )
 
 // IdentityServiceClient is the client API for IdentityService service.
@@ -73,14 +70,12 @@ type IdentityServiceClient interface {
 	RevokeSession(ctx context.Context, in *RevokeSessionRequest, opts ...grpc.CallOption) (*RevokeSessionResponse, error)
 	RevokeOtherSessions(ctx context.Context, in *RevokeOtherSessionsRequest, opts ...grpc.CallOption) (*RevokeOtherSessionsResponse, error)
 	RevokeAllSessions(ctx context.Context, in *RevokeAllSessionsRequest, opts ...grpc.CallOption) (*RevokeAllSessionsResponse, error)
-	// профиль и настройки интерфейса
+	// профиль и безопасность аккаунта
 	GetProfile(ctx context.Context, in *GetProfileRequest, opts ...grpc.CallOption) (*GetProfileResponse, error)
 	UpdateProfile(ctx context.Context, in *UpdateProfileRequest, opts ...grpc.CallOption) (*UpdateProfileResponse, error)
 	ChangeEmail(ctx context.Context, in *ChangeEmailRequest, opts ...grpc.CallOption) (*ChangeEmailResponse, error)
 	ChangePassword(ctx context.Context, in *ChangePasswordRequest, opts ...grpc.CallOption) (*ChangePasswordResponse, error)
 	DeleteAccount(ctx context.Context, in *DeleteAccountRequest, opts ...grpc.CallOption) (*DeleteAccountResponse, error)
-	GetPreferences(ctx context.Context, in *GetPreferencesRequest, opts ...grpc.CallOption) (*GetPreferencesResponse, error)
-	UpdatePreferences(ctx context.Context, in *UpdatePreferencesRequest, opts ...grpc.CallOption) (*UpdatePreferencesResponse, error)
 	// авторы и администрирование пользователей
 	ListUsers(ctx context.Context, in *ListUsersRequest, opts ...grpc.CallOption) (*ListUsersResponse, error)
 	GetUserByID(ctx context.Context, in *GetUserByIDRequest, opts ...grpc.CallOption) (*GetUserByIDResponse, error)
@@ -88,7 +83,6 @@ type IdentityServiceClient interface {
 	AdminUpdateUser(ctx context.Context, in *AdminUpdateUserRequest, opts ...grpc.CallOption) (*AdminUpdateUserResponse, error)
 	AdminSetUserBlock(ctx context.Context, in *AdminSetUserBlockRequest, opts ...grpc.CallOption) (*AdminSetUserBlockResponse, error)
 	AdminDeleteUser(ctx context.Context, in *AdminDeleteUserRequest, opts ...grpc.CallOption) (*AdminDeleteUserResponse, error)
-	ListGroups(ctx context.Context, in *ListGroupsRequest, opts ...grpc.CallOption) (*ListGroupsResponse, error)
 }
 
 type identityServiceClient struct {
@@ -289,26 +283,6 @@ func (c *identityServiceClient) DeleteAccount(ctx context.Context, in *DeleteAcc
 	return out, nil
 }
 
-func (c *identityServiceClient) GetPreferences(ctx context.Context, in *GetPreferencesRequest, opts ...grpc.CallOption) (*GetPreferencesResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(GetPreferencesResponse)
-	err := c.cc.Invoke(ctx, IdentityService_GetPreferences_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *identityServiceClient) UpdatePreferences(ctx context.Context, in *UpdatePreferencesRequest, opts ...grpc.CallOption) (*UpdatePreferencesResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(UpdatePreferencesResponse)
-	err := c.cc.Invoke(ctx, IdentityService_UpdatePreferences_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *identityServiceClient) ListUsers(ctx context.Context, in *ListUsersRequest, opts ...grpc.CallOption) (*ListUsersResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListUsersResponse)
@@ -369,16 +343,6 @@ func (c *identityServiceClient) AdminDeleteUser(ctx context.Context, in *AdminDe
 	return out, nil
 }
 
-func (c *identityServiceClient) ListGroups(ctx context.Context, in *ListGroupsRequest, opts ...grpc.CallOption) (*ListGroupsResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListGroupsResponse)
-	err := c.cc.Invoke(ctx, IdentityService_ListGroups_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // IdentityServiceServer is the server API for IdentityService service.
 // All implementations must embed UnimplementedIdentityServiceServer
 // for forward compatibility.
@@ -403,14 +367,12 @@ type IdentityServiceServer interface {
 	RevokeSession(context.Context, *RevokeSessionRequest) (*RevokeSessionResponse, error)
 	RevokeOtherSessions(context.Context, *RevokeOtherSessionsRequest) (*RevokeOtherSessionsResponse, error)
 	RevokeAllSessions(context.Context, *RevokeAllSessionsRequest) (*RevokeAllSessionsResponse, error)
-	// профиль и настройки интерфейса
+	// профиль и безопасность аккаунта
 	GetProfile(context.Context, *GetProfileRequest) (*GetProfileResponse, error)
 	UpdateProfile(context.Context, *UpdateProfileRequest) (*UpdateProfileResponse, error)
 	ChangeEmail(context.Context, *ChangeEmailRequest) (*ChangeEmailResponse, error)
 	ChangePassword(context.Context, *ChangePasswordRequest) (*ChangePasswordResponse, error)
 	DeleteAccount(context.Context, *DeleteAccountRequest) (*DeleteAccountResponse, error)
-	GetPreferences(context.Context, *GetPreferencesRequest) (*GetPreferencesResponse, error)
-	UpdatePreferences(context.Context, *UpdatePreferencesRequest) (*UpdatePreferencesResponse, error)
 	// авторы и администрирование пользователей
 	ListUsers(context.Context, *ListUsersRequest) (*ListUsersResponse, error)
 	GetUserByID(context.Context, *GetUserByIDRequest) (*GetUserByIDResponse, error)
@@ -418,7 +380,6 @@ type IdentityServiceServer interface {
 	AdminUpdateUser(context.Context, *AdminUpdateUserRequest) (*AdminUpdateUserResponse, error)
 	AdminSetUserBlock(context.Context, *AdminSetUserBlockRequest) (*AdminSetUserBlockResponse, error)
 	AdminDeleteUser(context.Context, *AdminDeleteUserRequest) (*AdminDeleteUserResponse, error)
-	ListGroups(context.Context, *ListGroupsRequest) (*ListGroupsResponse, error)
 	mustEmbedUnimplementedIdentityServiceServer()
 }
 
@@ -486,12 +447,6 @@ func (UnimplementedIdentityServiceServer) ChangePassword(context.Context, *Chang
 func (UnimplementedIdentityServiceServer) DeleteAccount(context.Context, *DeleteAccountRequest) (*DeleteAccountResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteAccount not implemented")
 }
-func (UnimplementedIdentityServiceServer) GetPreferences(context.Context, *GetPreferencesRequest) (*GetPreferencesResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method GetPreferences not implemented")
-}
-func (UnimplementedIdentityServiceServer) UpdatePreferences(context.Context, *UpdatePreferencesRequest) (*UpdatePreferencesResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method UpdatePreferences not implemented")
-}
 func (UnimplementedIdentityServiceServer) ListUsers(context.Context, *ListUsersRequest) (*ListUsersResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListUsers not implemented")
 }
@@ -509,9 +464,6 @@ func (UnimplementedIdentityServiceServer) AdminSetUserBlock(context.Context, *Ad
 }
 func (UnimplementedIdentityServiceServer) AdminDeleteUser(context.Context, *AdminDeleteUserRequest) (*AdminDeleteUserResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AdminDeleteUser not implemented")
-}
-func (UnimplementedIdentityServiceServer) ListGroups(context.Context, *ListGroupsRequest) (*ListGroupsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ListGroups not implemented")
 }
 func (UnimplementedIdentityServiceServer) mustEmbedUnimplementedIdentityServiceServer() {}
 func (UnimplementedIdentityServiceServer) testEmbeddedByValue()                         {}
@@ -876,42 +828,6 @@ func _IdentityService_DeleteAccount_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
-func _IdentityService_GetPreferences_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetPreferencesRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(IdentityServiceServer).GetPreferences(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: IdentityService_GetPreferences_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(IdentityServiceServer).GetPreferences(ctx, req.(*GetPreferencesRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _IdentityService_UpdatePreferences_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(UpdatePreferencesRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(IdentityServiceServer).UpdatePreferences(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: IdentityService_UpdatePreferences_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(IdentityServiceServer).UpdatePreferences(ctx, req.(*UpdatePreferencesRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _IdentityService_ListUsers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListUsersRequest)
 	if err := dec(in); err != nil {
@@ -1020,24 +936,6 @@ func _IdentityService_AdminDeleteUser_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
-func _IdentityService_ListGroups_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListGroupsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(IdentityServiceServer).ListGroups(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: IdentityService_ListGroups_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(IdentityServiceServer).ListGroups(ctx, req.(*ListGroupsRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 // IdentityService_ServiceDesc is the grpc.ServiceDesc for IdentityService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1122,14 +1020,6 @@ var IdentityService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _IdentityService_DeleteAccount_Handler,
 		},
 		{
-			MethodName: "GetPreferences",
-			Handler:    _IdentityService_GetPreferences_Handler,
-		},
-		{
-			MethodName: "UpdatePreferences",
-			Handler:    _IdentityService_UpdatePreferences_Handler,
-		},
-		{
 			MethodName: "ListUsers",
 			Handler:    _IdentityService_ListUsers_Handler,
 		},
@@ -1152,10 +1042,6 @@ var IdentityService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AdminDeleteUser",
 			Handler:    _IdentityService_AdminDeleteUser_Handler,
-		},
-		{
-			MethodName: "ListGroups",
-			Handler:    _IdentityService_ListGroups_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

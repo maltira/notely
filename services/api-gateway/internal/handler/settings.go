@@ -1,0 +1,316 @@
+package handler
+
+import (
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/maltira/notely/pkg/apperr"
+	identityv1 "github.com/maltira/notely/proto/gen/go/identity/v1"
+	"github.com/maltira/notely/services/api-gateway/internal/middleware"
+)
+
+type SettingsHandler struct {
+	identity identityv1.IdentityServiceClient
+	timeout  time.Duration
+	env      string
+}
+
+func NewSettingsHandler(identity identityv1.IdentityServiceClient, timeout time.Duration, env string) *SettingsHandler {
+	return &SettingsHandler{identity: identity, timeout: timeout, env: env}
+}
+
+func (h *SettingsHandler) GetAll(c *gin.Context) {
+	ctx, cancel := grpcCtx(c, h.timeout)
+	defer cancel()
+
+	resp, err := h.identity.GetProfile(ctx, &identityv1.GetProfileRequest{
+		UserId: c.GetString(middleware.CtxUserID),
+	})
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"user": mapUser(resp.GetUser(), true),
+	})
+}
+
+type updateProfileReq struct {
+	Name          *string `json:"name"`
+	Description   *string `json:"description"`
+	AvatarURL     *string `json:"avatar_url"`
+	AvatarMediaID *string `json:"avatar_media_id"`
+}
+
+func (h *SettingsHandler) UpdateProfile(c *gin.Context) {
+	var req updateProfileReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректные данные профиля"))
+		return
+	}
+	if req.AvatarMediaID != nil && strings.TrimSpace(*req.AvatarMediaID) != "" {
+		if _, err := uuid.Parse(strings.TrimSpace(*req.AvatarMediaID)); err != nil {
+			writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректный UUID в поле avatar_media_id"))
+			return
+		}
+	}
+
+	ctx, cancel := grpcCtx(c, h.timeout)
+	defer cancel()
+
+	resp, err := h.identity.UpdateProfile(ctx, &identityv1.UpdateProfileRequest{
+		UserId:        c.GetString(middleware.CtxUserID),
+		Name:          req.Name,
+		Description:   req.Description,
+		AvatarUrl:     req.AvatarURL,
+		AvatarMediaId: req.AvatarMediaID,
+	})
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	// TODO: на этапе 4 вызывать MediaInternalService.AttachMedia и DetachMedia для resp.PreviousAvatarMediaId
+	c.JSON(http.StatusOK, gin.H{"user": mapUser(resp.GetUser(), true)})
+}
+
+type changeEmailReq struct {
+	NewEmail        string `json:"new_email" binding:"required"`
+	CurrentPassword string `json:"current_password" binding:"required"`
+}
+
+func (h *SettingsHandler) ChangeEmail(c *gin.Context) {
+	var req changeEmailReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Укажите новый email и текущий пароль"))
+		return
+	}
+
+	ctx, cancel := grpcCtx(c, h.timeout)
+	defer cancel()
+
+	resp, err := h.identity.ChangeEmail(ctx, &identityv1.ChangeEmailRequest{
+		UserId:          c.GetString(middleware.CtxUserID),
+		NewEmail:        req.NewEmail,
+		CurrentPassword: req.CurrentPassword,
+	})
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"user": mapUser(resp.GetUser(), true)})
+}
+
+type changePasswordReq struct {
+	CurrentPassword string `json:"current_password" binding:"required"`
+	NewPassword     string `json:"new_password" binding:"required"`
+}
+
+func (h *SettingsHandler) ChangePassword(c *gin.Context) {
+	var req changePasswordReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Укажите текущий и новый пароль"))
+		return
+	}
+
+	ctx, cancel := grpcCtx(c, h.timeout)
+	defer cancel()
+
+	if _, err := h.identity.ChangePassword(ctx, &identityv1.ChangePasswordRequest{
+		UserId:           c.GetString(middleware.CtxUserID),
+		CurrentPassword:  req.CurrentPassword,
+		NewPassword:      req.NewPassword,
+		CurrentSessionId: c.GetString(middleware.CtxSessionID),
+	}); err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "Пароль обновлён"})
+}
+
+func (h *SettingsHandler) SetupTOTP(c *gin.Context) {
+	ctx, cancel := grpcCtx(c, h.timeout)
+	defer cancel()
+
+	resp, err := h.identity.SetupTOTP(ctx, &identityv1.SetupTOTPRequest{
+		UserId: c.GetString(middleware.CtxUserID),
+	})
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"secret":      resp.GetSecret(),
+		"otpauth_url": resp.GetOtpauthUrl(),
+	})
+}
+
+type enable2FAReq struct {
+	Method string `json:"method" binding:"required"`
+	Code   string `json:"code"`
+}
+
+func (h *SettingsHandler) EnableTwoFactor(c *gin.Context) {
+	var req enable2FAReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Укажите метод 2FA"))
+		return
+	}
+
+	method := strings.ToLower(strings.TrimSpace(req.Method))
+	code := strings.TrimSpace(req.Code)
+
+	ctx, cancel := grpcCtx(c, h.timeout)
+	defer cancel()
+
+	if _, err := h.identity.EnableTwoFactor(ctx, &identityv1.EnableTwoFactorRequest{
+		UserId: c.GetString(middleware.CtxUserID),
+		Method: toProto2FA(method),
+		Code:   code,
+	}); err != nil {
+		writeError(c, err)
+		return
+	}
+	msg := "Двухфакторная аутентификация включена"
+	if method == "email" && code == "" {
+		msg = "Код подтверждения отправлен на почту"
+	}
+	c.JSON(http.StatusOK, gin.H{"message": msg})
+}
+
+type disable2FAReq struct {
+	Password string `json:"password" binding:"required"`
+	Code     string `json:"code"`
+}
+
+func (h *SettingsHandler) DisableTwoFactor(c *gin.Context) {
+	var req disable2FAReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Укажите пароль"))
+		return
+	}
+
+	ctx, cancel := grpcCtx(c, h.timeout)
+	defer cancel()
+
+	resp, err := h.identity.DisableTwoFactor(ctx, &identityv1.DisableTwoFactorRequest{
+		UserId:   c.GetString(middleware.CtxUserID),
+		Password: req.Password,
+		Code:     strings.TrimSpace(req.Code),
+	})
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	if resp.GetCodeSent() {
+		c.JSON(http.StatusOK, gin.H{"message": "Код подтверждения отправлен на почту"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "Двухфакторная аутентификация отключена"})
+}
+
+func (h *SettingsHandler) ListSessions(c *gin.Context) {
+	ctx, cancel := grpcCtx(c, h.timeout)
+	defer cancel()
+
+	resp, err := h.identity.ListSessions(ctx, &identityv1.ListSessionsRequest{
+		UserId:           c.GetString(middleware.CtxUserID),
+		CurrentSessionId: c.GetString(middleware.CtxSessionID),
+	})
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+
+	sessions := make([]SessionDTO, 0, len(resp.GetSessions()))
+	for _, s := range resp.GetSessions() {
+		sessions = append(sessions, SessionDTO{
+			ID:         s.GetId(),
+			IP:         s.GetIp(),
+			UserAgent:  s.GetUserAgent(),
+			DeviceName: s.GetDeviceName(),
+			IsCurrent:  s.GetIsCurrent(),
+			LastUsedAt: s.GetLastUsedAt().AsTime(),
+			CreatedAt:  s.GetCreatedAt().AsTime(),
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"sessions": sessions})
+}
+
+func (h *SettingsHandler) RevokeSession(c *gin.Context) {
+	sessionID := c.Param("id")
+	if _, err := uuid.Parse(sessionID); err != nil {
+		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректный UUID сессии"))
+		return
+	}
+
+	ctx, cancel := grpcCtx(c, h.timeout)
+	defer cancel()
+
+	if _, err := h.identity.RevokeSession(ctx, &identityv1.RevokeSessionRequest{
+		UserId:    c.GetString(middleware.CtxUserID),
+		SessionId: sessionID,
+	}); err != nil {
+		writeError(c, err)
+		return
+	}
+	if sessionID == c.GetString(middleware.CtxSessionID) {
+		clearRefreshCookie(c, h.env)
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "Сессия завершена"})
+}
+
+func (h *SettingsHandler) RevokeOtherSessions(c *gin.Context) {
+	ctx, cancel := grpcCtx(c, h.timeout)
+	defer cancel()
+
+	if _, err := h.identity.RevokeOtherSessions(ctx, &identityv1.RevokeOtherSessionsRequest{
+		UserId:           c.GetString(middleware.CtxUserID),
+		CurrentSessionId: c.GetString(middleware.CtxSessionID),
+	}); err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "Все остальные сессии завершены"})
+}
+
+func (h *SettingsHandler) RevokeAllSessions(c *gin.Context) {
+	ctx, cancel := grpcCtx(c, h.timeout)
+	defer cancel()
+
+	if _, err := h.identity.RevokeAllSessions(ctx, &identityv1.RevokeAllSessionsRequest{
+		UserId: c.GetString(middleware.CtxUserID),
+	}); err != nil {
+		writeError(c, err)
+		return
+	}
+	clearRefreshCookie(c, h.env)
+	c.JSON(http.StatusOK, gin.H{"message": "Все сессии завершены"})
+}
+
+type deleteAccountReq struct {
+	Password string `json:"password" binding:"required"`
+}
+
+func (h *SettingsHandler) DeleteAccount(c *gin.Context) {
+	var req deleteAccountReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Укажите пароль"))
+		return
+	}
+
+	ctx, cancel := grpcCtx(c, h.timeout)
+	defer cancel()
+
+	if _, err := h.identity.DeleteAccount(ctx, &identityv1.DeleteAccountRequest{
+		UserId:   c.GetString(middleware.CtxUserID),
+		Password: req.Password,
+	}); err != nil {
+		writeError(c, err)
+		return
+	}
+	clearRefreshCookie(c, h.env)
+	c.JSON(http.StatusOK, gin.H{"message": "Аккаунт удалён"})
+}

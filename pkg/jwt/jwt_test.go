@@ -12,7 +12,8 @@ func TestAccessTokenLifecycle(t *testing.T) {
 		t.Fatalf("NewManager failed: %v", err)
 	}
 
-	token, exp, err := mgr.GenerateAccessToken("user-1", "sess-1", "Админ")
+	beforeMs := time.Now().UTC().UnixMilli()
+	token, exp, err := mgr.GenerateAccessToken("user-1", "sess-1", "admin")
 	if err != nil {
 		t.Fatalf("GenerateAccessToken failed: %v", err)
 	}
@@ -24,8 +25,23 @@ func TestAccessTokenLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ValidateAccessToken failed: %v", err)
 	}
-	if claims.UserID != "user-1" || claims.SessionID != "sess-1" || claims.GroupName != "Админ" {
+	if claims.UserID != "user-1" || claims.SessionID != "sess-1" || claims.Role != "admin" {
 		t.Fatalf("unexpected claims: %+v", claims)
+	}
+	if claims.IssuedAtMs < beforeMs || claims.IssuedAtMs > time.Now().UTC().UnixMilli()+1000 {
+		t.Fatalf("unexpected IssuedAtMs: %d (before=%d)", claims.IssuedAtMs, beforeMs)
+	}
+
+	// токен, подписанный другим секретом, должен отклоняться
+	otherMgr, _ := NewManager("another-secret-key-at-least-32-b!!", time.Minute)
+	if _, err := otherMgr.ValidateAccessToken(token); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("expected ErrInvalidToken for wrong signature, got %v", err)
+	}
+
+	// токен с alg=none должен отклоняться
+	unsigned := "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJ1c2VyX2lkIjoidTEiLCJzZXNzaW9uX2lkIjoiczEiLCJpc3MiOiJub3RlbHkifQ."
+	if _, err := mgr.ValidateAccessToken(unsigned); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("expected ErrInvalidToken for alg=none, got %v", err)
 	}
 }
 
@@ -35,7 +51,7 @@ func TestValidateExpiredToken(t *testing.T) {
 		accessTTL: -time.Minute,
 	}
 
-	token, _, err := mgr.GenerateAccessToken("user-1", "sess-1", "Пользователь")
+	token, _, err := mgr.GenerateAccessToken("user-1", "sess-1", "user")
 	if err != nil {
 		t.Fatalf("GenerateAccessToken failed: %v", err)
 	}

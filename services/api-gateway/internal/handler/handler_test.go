@@ -1,0 +1,238 @@
+package handler
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	identityv1 "github.com/maltira/notely/proto/gen/go/identity/v1"
+	"github.com/maltira/notely/services/api-gateway/internal/middleware"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+type fakeIdentityClient struct {
+	identityv1.IdentityServiceClient
+	refreshErr   error
+	blockResp    *identityv1.AdminSetUserBlockResponse
+	enable2FAFn  func(req *identityv1.EnableTwoFactorRequest) error
+	disable2FAFn func(req *identityv1.DisableTwoFactorRequest) (*identityv1.DisableTwoFactorResponse, error)
+}
+
+func (f *fakeIdentityClient) Refresh(_ context.Context, _ *identityv1.RefreshRequest, _ ...grpc.CallOption) (*identityv1.RefreshResponse, error) {
+	return nil, f.refreshErr
+}
+
+func (f *fakeIdentityClient) AdminSetUserBlock(_ context.Context, _ *identityv1.AdminSetUserBlockRequest, _ ...grpc.CallOption) (*identityv1.AdminSetUserBlockResponse, error) {
+	if f.blockResp != nil {
+		return f.blockResp, nil
+	}
+	return &identityv1.AdminSetUserBlockResponse{User: &identityv1.User{Id: uuid.NewString(), Name: "Target"}}, nil
+}
+
+func (f *fakeIdentityClient) EnableTwoFactor(_ context.Context, req *identityv1.EnableTwoFactorRequest, _ ...grpc.CallOption) (*identityv1.EnableTwoFactorResponse, error) {
+	if f.enable2FAFn != nil {
+		if err := f.enable2FAFn(req); err != nil {
+			return nil, err
+		}
+	}
+	return &identityv1.EnableTwoFactorResponse{}, nil
+}
+
+func (f *fakeIdentityClient) DisableTwoFactor(_ context.Context, req *identityv1.DisableTwoFactorRequest, _ ...grpc.CallOption) (*identityv1.DisableTwoFactorResponse, error) {
+	if f.disable2FAFn != nil {
+		return f.disable2FAFn(req)
+	}
+	return &identityv1.DisableTwoFactorResponse{}, nil
+}
+
+func (f *fakeIdentityClient) ListUsers(_ context.Context, _ *identityv1.ListUsersRequest, _ ...grpc.CallOption) (*identityv1.ListUsersResponse, error) {
+	return &identityv1.ListUsersResponse{
+		Users: []*identityv1.User{
+			{
+				Id:              uuid.NewString(),
+				Name:            "Public Author",
+				Email:           "secret@example.com",
+				Role:            identityv1.UserRole_USER_ROLE_USER,
+				TwoFactorMethod: identityv1.TwoFactorMethod_TWO_FACTOR_METHOD_TOTP,
+			},
+		},
+	}, nil
+}
+
+func TestRefreshCookieHandlingOnErrors(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	// при 503 Unavailable cookie refresh_token не должна очищаться
+	client503 := &fakeIdentityClient{refreshErr: status.Error(codes.Unavailable, "identity down")}
+	h503 := NewAuthHandler(client503, time.Second, "development")
+	r503 := gin.New()
+	r503.Use(middleware.RequestID())
+	r503.POST("/refresh", h503.Refresh)
+
+	req := httptest.NewRequest(http.MethodPost, "/refresh", nil)
+	req.AddCookie(&http.Cookie{Name: refreshCookieName, Value: "valid-looking-token"})
+	rec := httptest.NewRecorder()
+	r503.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("503 status = %d, want 503", rec.Code)
+	}
+	if setCookie := rec.Header().Get("Set-Cookie"); setCookie != "" {
+		t.Fatalf("expected refresh cookie NOT to be cleared on 503, got Set-Cookie: %q", setCookie)
+	}
+
+	// при 401 Unauthenticated cookie должна очищаться (Max-Age=0)
+	client401 := &fakeIdentityClient{refreshErr: status.Error(codes.Unauthenticated, "expired")}
+	h401 := NewAuthHandler(client401, time.Second, "development")
+	r401 := gin.New()
+	r401.Use(middleware.RequestID())
+	r401.POST("/refresh", h401.Refresh)
+
+	req = httptest.NewRequest(http.MethodPost, "/refresh", nil)
+	req.AddCookie(&http.Cookie{Name: refreshCookieName, Value: "expired-token"})
+	rec = httptest.NewRecorder()
+	r401.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("401 status = %d, want 401", rec.Code)
+	}
+	if setCookie := rec.Header().Get("Set-Cookie"); !strings.Contains(setCookie, "Max-Age=0") {
+		t.Fatalf("expected refresh cookie to be cleared on 401, got Set-Cookie: %q", setCookie)
+	}
+}
+
+func TestAdminSelfProtectionAndBlockValidation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	adminID := uuid.NewString()
+	otherID := uuid.NewString()
+
+	h := NewUsersHandler(&fakeIdentityClient{}, time.Second)
+	r := gin.New()
+	r.Use(middleware.RequestID(), func(c *gin.Context) {
+		c.Set(middleware.CtxUserID, adminID)
+		c.Next()
+	})
+	r.GET("/authors", h.ListAuthors)
+	r.PATCH("/admin/users/:id/block", h.AdminSetUserBlock)
+	r.PUT("/admin/users/:id", h.AdminUpdateUser)
+	r.DELETE("/admin/users/:id", h.AdminDeleteUser)
+
+	// 1. Пустой JSON {} на /block -> 400 (а не случайная разблокировка)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/admin/users/"+otherID+"/block", bytes.NewBufferString(`{}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty body on /block = %d, want 400", rec.Code)
+	}
+
+	// 2. Самоблокировка -> 403
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/admin/users/"+adminID+"/block", bytes.NewBufferString(`{"is_block":true}`)))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("self-block = %d, want 403", rec.Code)
+	}
+
+	// 3. Самоудаление -> 403
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/admin/users/"+adminID, nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("self-delete = %d, want 403", rec.Code)
+	}
+
+	// 4. Смена собственной роли (PUT) -> 403
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/admin/users/"+adminID, bytes.NewBufferString(`{"role":"user"}`)))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("self-role-change = %d, want 403", rec.Code)
+	}
+
+	// 5. Явная разблокировка другого пользователя {"is_block": false} -> 200
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/admin/users/"+otherID+"/block", bytes.NewBufferString(`{"is_block":false}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unblock other user = %d, want 200", rec.Code)
+	}
+
+	// 6. Публичный /authors скрывает email и two_factor_method даже если клиент вернул их в gRPC
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/authors", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list authors = %d, want 200", rec.Code)
+	}
+	raw := rec.Body.String()
+	if strings.Contains(raw, "secret@example.com") || strings.Contains(raw, "two_factor_method") {
+		t.Fatalf("private fields leaked in public /authors: %s", raw)
+	}
+}
+
+func TestSettingsUUIDAndTwoFactorHandlers(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var gotMethod identityv1.TwoFactorMethod
+	var gotCode string
+
+	client := &fakeIdentityClient{
+		enable2FAFn: func(req *identityv1.EnableTwoFactorRequest) error {
+			gotMethod = req.GetMethod()
+			gotCode = req.GetCode()
+			return nil
+		},
+		disable2FAFn: func(req *identityv1.DisableTwoFactorRequest) (*identityv1.DisableTwoFactorResponse, error) {
+			if req.GetCode() == "" {
+				return &identityv1.DisableTwoFactorResponse{CodeSent: true}, nil
+			}
+			return &identityv1.DisableTwoFactorResponse{CodeSent: false}, nil
+		},
+	}
+	h := NewSettingsHandler(client, time.Second, "development")
+	r := gin.New()
+	r.Use(middleware.RequestID(), func(c *gin.Context) {
+		c.Set(middleware.CtxUserID, uuid.NewString())
+		c.Next()
+	})
+	r.DELETE("/settings/sessions/:id", h.RevokeSession)
+	r.POST("/settings/2fa/enable", h.EnableTwoFactor)
+	r.POST("/settings/2fa/disable", h.DisableTwoFactor)
+
+	// 1. Невалидный UUID сессии -> 400
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/settings/sessions/not-a-uuid", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid session UUID = %d, want 400", rec.Code)
+	}
+
+	// 2. Регистр и пробелы в method/code для Email 2FA -> сообщение об отправке кода
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/settings/2fa/enable", bytes.NewBufferString(`{"method":" EMAIL ","code":"   "}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("EnableTwoFactor status = %d, want 200", rec.Code)
+	}
+	if gotMethod != identityv1.TwoFactorMethod_TWO_FACTOR_METHOD_EMAIL || gotCode != "" {
+		t.Fatalf("unexpected gRPC args: method=%v code=%q", gotMethod, gotCode)
+	}
+	var resp map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp["message"] != "Код подтверждения отправлен на почту" {
+		t.Fatalf("unexpected message: %q", resp["message"])
+	}
+
+	// 3. DisableTwoFactor при code_sent=true возвращает сообщение об отправке кода, при code_sent=false - об отключении
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/settings/2fa/disable", bytes.NewBufferString(`{"password":"Password#1"}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Код подтверждения отправлен на почту") {
+		t.Fatalf("DisableTwoFactor step 1 unexpected: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/settings/2fa/disable", bytes.NewBufferString(`{"password":"Password#1","code":"123456"}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Двухфакторная аутентификация отключена") {
+		t.Fatalf("DisableTwoFactor step 2 unexpected: %d %s", rec.Code, rec.Body.String())
+	}
+}

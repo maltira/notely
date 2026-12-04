@@ -23,6 +23,7 @@ coverage.html
 # go
 vendor/
 __debug_bin*
+go.work.sum
 
 # frontend
 node_modules/
