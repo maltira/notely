@@ -199,8 +199,6 @@ func AdminOnly() gin.HandlerFunc {
 func RequireActiveUser(rds AccessCache, idClient identityv1.IdentityInternalServiceClient, timeout time.Duration, log *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID := c.GetString(CtxUserID)
-		sessionID := c.GetString(CtxSessionID)
-		tokenIAT := c.GetInt64(CtxTokenIAT)
 		reqID := logger.RequestIDFromContext(c.Request.Context())
 		if userID == "" {
 			code, resp := apperr.ToHTTPResponse(apperr.Unauthenticated(apperr.ReasonUnauthorized, "Требуется авторизация"), reqID)
@@ -208,74 +206,106 @@ func RequireActiveUser(rds AccessCache, idClient identityv1.IdentityInternalServ
 			return
 		}
 
-		var st *cache.AccessState
-		checkSessionInDB := rds == nil
-		if rds != nil {
-			revoked, cached, err := rds.CheckAccessAndRevocation(c.Request.Context(), userID, sessionID, tokenIAT)
-			if err != nil {
-				if log != nil {
-					logger.FromContext(c.Request.Context(), log).Warn("redis access/revocation check failed, falling back to identity-service",
-						slog.String("user_id", userID),
-						slog.String("error", err.Error()),
-					)
-				}
-				checkSessionInDB = true
-			} else {
-				if revoked {
-					code, body := apperr.ToHTTPResponse(apperr.Unauthenticated(apperr.ReasonUnauthorized, "Сессия была завершена"), reqID)
-					c.AbortWithStatusJSON(code, body)
-					return
-				}
-				st = cached
-			}
-		}
-
-		if st == nil {
-			ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
-			defer cancel()
-			req := &identityv1.CheckUserAccessRequest{UserId: userID}
-			if checkSessionInDB {
-				req.SessionId = sessionID
-			}
-			resp, err := idClient.CheckUserAccess(ctx, req)
-			if err != nil {
-				code, body := apperr.ToHTTPResponse(err, reqID)
-				c.AbortWithStatusJSON(code, body)
-				return
-			}
-			if checkSessionInDB && resp.GetExists() && !resp.GetSessionActive() {
-				code, body := apperr.ToHTTPResponse(apperr.Unauthenticated(apperr.ReasonUnauthorized, "Сессия была завершена"), reqID)
-				c.AbortWithStatusJSON(code, body)
-				return
-			}
-			role := "user"
-			if resp.GetRole() == identityv1.UserRole_USER_ROLE_ADMIN {
-				role = "admin"
-			}
-			st = &cache.AccessState{
-				Exists:  resp.GetExists(),
-				IsBlock: resp.GetIsBlock(),
-				Role:    role,
-			}
-			if rds != nil && !checkSessionInDB && st.Exists {
-				rds.SetAccess(c.Request.Context(), userID, *st, 60*time.Second)
-			}
-		}
-
-		if !st.Exists {
-			code, body := apperr.ToHTTPResponse(apperr.Unauthenticated(apperr.ReasonUnauthorized, "Пользователь не найден"), reqID)
-			c.AbortWithStatusJSON(code, body)
-			return
-		}
-		if st.IsBlock {
-			code, body := apperr.ToHTTPResponse(apperr.PermissionDenied(apperr.ReasonUserBlocked, "Пользователь заблокирован"), reqID)
+		role, err := checkActiveUser(c, rds, idClient, timeout, log)
+		if err != nil {
+			code, body := apperr.ToHTTPResponse(err, reqID)
 			c.AbortWithStatusJSON(code, body)
 			return
 		}
 
-		c.Set(CtxRole, st.Role)
+		c.Set(CtxRole, role)
 		c.Next()
 	}
+}
+
+// OptionalActiveUser для публичных эндпоинтов с опциональной авторизацией (например GET /publications/:id):
+// если передан JWT, проверяет отзыв сессии, блокировку и свежую роль; при неактивной сессии сбрасывает viewer в анонима.
+func OptionalActiveUser(rds AccessCache, idClient identityv1.IdentityInternalServiceClient, timeout time.Duration, log *slog.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.GetString(CtxUserID) == "" {
+			c.Next()
+			return
+		}
+
+		role, err := checkActiveUser(c, rds, idClient, timeout, log)
+		if err != nil {
+			clearAuthContext(c)
+			c.Next()
+			return
+		}
+
+		c.Set(CtxRole, role)
+		c.Next()
+	}
+}
+
+func clearAuthContext(c *gin.Context) {
+	c.Set(CtxUserID, "")
+	c.Set(CtxSessionID, "")
+	c.Set(CtxRole, "")
+	c.Set(CtxTokenIAT, int64(0))
+}
+
+func checkActiveUser(c *gin.Context, rds AccessCache, idClient identityv1.IdentityInternalServiceClient, timeout time.Duration, log *slog.Logger) (string, error) {
+	userID := c.GetString(CtxUserID)
+	sessionID := c.GetString(CtxSessionID)
+	tokenIAT := c.GetInt64(CtxTokenIAT)
+
+	var st *cache.AccessState
+	checkSessionInDB := rds == nil
+	if rds != nil {
+		revoked, cached, err := rds.CheckAccessAndRevocation(c.Request.Context(), userID, sessionID, tokenIAT)
+		if err != nil {
+			if log != nil {
+				logger.FromContext(c.Request.Context(), log).Warn("redis access/revocation check failed, falling back to identity-service",
+					slog.String("user_id", userID),
+					slog.String("error", err.Error()),
+				)
+			}
+			checkSessionInDB = true
+		} else {
+			if revoked {
+				return "", apperr.Unauthenticated(apperr.ReasonUnauthorized, "Сессия была завершена")
+			}
+			st = cached
+		}
+	}
+
+	if st == nil {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
+		defer cancel()
+		req := &identityv1.CheckUserAccessRequest{UserId: userID}
+		if checkSessionInDB {
+			req.SessionId = sessionID
+		}
+		resp, err := idClient.CheckUserAccess(ctx, req)
+		if err != nil {
+			return "", err
+		}
+		if checkSessionInDB && resp.GetExists() && !resp.GetSessionActive() {
+			return "", apperr.Unauthenticated(apperr.ReasonUnauthorized, "Сессия была завершена")
+		}
+		role := "user"
+		if resp.GetRole() == identityv1.UserRole_USER_ROLE_ADMIN {
+			role = "admin"
+		}
+		st = &cache.AccessState{
+			Exists:  resp.GetExists(),
+			IsBlock: resp.GetIsBlock(),
+			Role:    role,
+		}
+		if rds != nil && !checkSessionInDB && st.Exists {
+			rds.SetAccess(c.Request.Context(), userID, *st, 60*time.Second)
+		}
+	}
+
+	if !st.Exists {
+		return "", apperr.Unauthenticated(apperr.ReasonUnauthorized, "Пользователь не найден")
+	}
+	if st.IsBlock {
+		return "", apperr.PermissionDenied(apperr.ReasonUserBlocked, "Пользователь заблокирован")
+	}
+	return st.Role, nil
 }
 
 // UserRateLimit применяет бизнес-лимит по user_id (или IP для неавторизованных) через Redis.

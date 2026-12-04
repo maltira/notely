@@ -136,15 +136,12 @@ func (x *CategoryGroup) GetCategories() []*Category {
 }
 
 type PublicationCategory struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	Id              string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	CategoryId      string                 `protobuf:"bytes,2,opt,name=category_id,json=categoryId,proto3" json:"category_id,omitempty"`
-	Name            string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	BackgroundColor string                 `protobuf:"bytes,4,opt,name=background_color,json=backgroundColor,proto3" json:"background_color,omitempty"`
-	TextColor       string                 `protobuf:"bytes,5,opt,name=text_color,json=textColor,proto3" json:"text_color,omitempty"`
-	DisplayOrder    int32                  `protobuf:"varint,6,opt,name=display_order,json=displayOrder,proto3" json:"display_order,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CategoryId    string                 `protobuf:"bytes,1,opt,name=category_id,json=categoryId,proto3" json:"category_id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	DisplayOrder  int32                  `protobuf:"varint,3,opt,name=display_order,json=displayOrder,proto3" json:"display_order,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PublicationCategory) Reset() {
@@ -177,13 +174,6 @@ func (*PublicationCategory) Descriptor() ([]byte, []int) {
 	return file_publication_v1_publication_proto_rawDescGZIP(), []int{2}
 }
 
-func (x *PublicationCategory) GetId() string {
-	if x != nil {
-		return x.Id
-	}
-	return ""
-}
-
 func (x *PublicationCategory) GetCategoryId() string {
 	if x != nil {
 		return x.CategoryId
@@ -198,85 +188,11 @@ func (x *PublicationCategory) GetName() string {
 	return ""
 }
 
-func (x *PublicationCategory) GetBackgroundColor() string {
-	if x != nil {
-		return x.BackgroundColor
-	}
-	return ""
-}
-
-func (x *PublicationCategory) GetTextColor() string {
-	if x != nil {
-		return x.TextColor
-	}
-	return ""
-}
-
 func (x *PublicationCategory) GetDisplayOrder() int32 {
 	if x != nil {
 		return x.DisplayOrder
 	}
 	return 0
-}
-
-type PublicationCategoryInput struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	Name            string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	BackgroundColor string                 `protobuf:"bytes,2,opt,name=background_color,json=backgroundColor,proto3" json:"background_color,omitempty"`
-	TextColor       string                 `protobuf:"bytes,3,opt,name=text_color,json=textColor,proto3" json:"text_color,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
-}
-
-func (x *PublicationCategoryInput) Reset() {
-	*x = PublicationCategoryInput{}
-	mi := &file_publication_v1_publication_proto_msgTypes[3]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PublicationCategoryInput) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PublicationCategoryInput) ProtoMessage() {}
-
-func (x *PublicationCategoryInput) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[3]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PublicationCategoryInput.ProtoReflect.Descriptor instead.
-func (*PublicationCategoryInput) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{3}
-}
-
-func (x *PublicationCategoryInput) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *PublicationCategoryInput) GetBackgroundColor() string {
-	if x != nil {
-		return x.BackgroundColor
-	}
-	return ""
-}
-
-func (x *PublicationCategoryInput) GetTextColor() string {
-	if x != nil {
-		return x.TextColor
-	}
-	return ""
 }
 
 type Publication struct {
@@ -285,22 +201,21 @@ type Publication struct {
 	UserId string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	Title  string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	// сериализованный json-документ tiptap
-	ContentJson     []byte                 `protobuf:"bytes,4,opt,name=content_json,json=contentJson,proto3" json:"content_json,omitempty"`
-	PlainText       string                 `protobuf:"bytes,5,opt,name=plain_text,json=plainText,proto3" json:"plain_text,omitempty"`
-	BackgroundColor string                 `protobuf:"bytes,6,opt,name=background_color,json=backgroundColor,proto3" json:"background_color,omitempty"`
-	IsDraft         bool                   `protobuf:"varint,7,opt,name=is_draft,json=isDraft,proto3" json:"is_draft,omitempty"`
-	FavoritesCount  int64                  `protobuf:"varint,8,opt,name=favorites_count,json=favoritesCount,proto3" json:"favorites_count,omitempty"`
-	MediaIds        []string               `protobuf:"bytes,9,rep,name=media_ids,json=mediaIds,proto3" json:"media_ids,omitempty"`
-	Categories      []*PublicationCategory `protobuf:"bytes,10,rep,name=categories,proto3" json:"categories,omitempty"`
-	CreatedAt       *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt       *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	ContentJson    []byte                 `protobuf:"bytes,4,opt,name=content_json,json=contentJson,proto3" json:"content_json,omitempty"`
+	PlainText      string                 `protobuf:"bytes,5,opt,name=plain_text,json=plainText,proto3" json:"plain_text,omitempty"`
+	IsDraft        bool                   `protobuf:"varint,6,opt,name=is_draft,json=isDraft,proto3" json:"is_draft,omitempty"`
+	FavoritesCount int64                  `protobuf:"varint,7,opt,name=favorites_count,json=favoritesCount,proto3" json:"favorites_count,omitempty"`
+	MediaIds       []string               `protobuf:"bytes,8,rep,name=media_ids,json=mediaIds,proto3" json:"media_ids,omitempty"`
+	Categories     []*PublicationCategory `protobuf:"bytes,9,rep,name=categories,proto3" json:"categories,omitempty"`
+	CreatedAt      *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt      *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Publication) Reset() {
 	*x = Publication{}
-	mi := &file_publication_v1_publication_proto_msgTypes[4]
+	mi := &file_publication_v1_publication_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -312,7 +227,7 @@ func (x *Publication) String() string {
 func (*Publication) ProtoMessage() {}
 
 func (x *Publication) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[4]
+	mi := &file_publication_v1_publication_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -325,7 +240,7 @@ func (x *Publication) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Publication.ProtoReflect.Descriptor instead.
 func (*Publication) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{4}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Publication) GetId() string {
@@ -359,13 +274,6 @@ func (x *Publication) GetContentJson() []byte {
 func (x *Publication) GetPlainText() string {
 	if x != nil {
 		return x.PlainText
-	}
-	return ""
-}
-
-func (x *Publication) GetBackgroundColor() string {
-	if x != nil {
-		return x.BackgroundColor
 	}
 	return ""
 }
@@ -412,114 +320,21 @@ func (x *Publication) GetUpdatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
-type Tutorial struct {
+type CreatePublicationRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	Title         string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	Description   string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
-	TutorialType  string                 `protobuf:"bytes,4,opt,name=tutorial_type,json=tutorialType,proto3" json:"tutorial_type,omitempty"`
-	Duration      string                 `protobuf:"bytes,5,opt,name=duration,proto3" json:"duration,omitempty"`
-	Image         string                 `protobuf:"bytes,6,opt,name=image,proto3" json:"image,omitempty"`
-	ButtonText    string                 `protobuf:"bytes,7,opt,name=button_text,json=buttonText,proto3" json:"button_text,omitempty"`
+	ContentJson   []byte                 `protobuf:"bytes,3,opt,name=content_json,json=contentJson,proto3" json:"content_json,omitempty"`
+	IsDraft       bool                   `protobuf:"varint,4,opt,name=is_draft,json=isDraft,proto3" json:"is_draft,omitempty"`
+	Categories    []string               `protobuf:"bytes,5,rep,name=categories,proto3" json:"categories,omitempty"`
+	MediaIds      []string               `protobuf:"bytes,6,rep,name=media_ids,json=mediaIds,proto3" json:"media_ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *Tutorial) Reset() {
-	*x = Tutorial{}
-	mi := &file_publication_v1_publication_proto_msgTypes[5]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Tutorial) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Tutorial) ProtoMessage() {}
-
-func (x *Tutorial) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[5]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Tutorial.ProtoReflect.Descriptor instead.
-func (*Tutorial) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{5}
-}
-
-func (x *Tutorial) GetId() string {
-	if x != nil {
-		return x.Id
-	}
-	return ""
-}
-
-func (x *Tutorial) GetTitle() string {
-	if x != nil {
-		return x.Title
-	}
-	return ""
-}
-
-func (x *Tutorial) GetDescription() string {
-	if x != nil {
-		return x.Description
-	}
-	return ""
-}
-
-func (x *Tutorial) GetTutorialType() string {
-	if x != nil {
-		return x.TutorialType
-	}
-	return ""
-}
-
-func (x *Tutorial) GetDuration() string {
-	if x != nil {
-		return x.Duration
-	}
-	return ""
-}
-
-func (x *Tutorial) GetImage() string {
-	if x != nil {
-		return x.Image
-	}
-	return ""
-}
-
-func (x *Tutorial) GetButtonText() string {
-	if x != nil {
-		return x.ButtonText
-	}
-	return ""
-}
-
-type CreatePublicationRequest struct {
-	state           protoimpl.MessageState      `protogen:"open.v1"`
-	UserId          string                      `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	Title           string                      `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	ContentJson     []byte                      `protobuf:"bytes,3,opt,name=content_json,json=contentJson,proto3" json:"content_json,omitempty"`
-	BackgroundColor string                      `protobuf:"bytes,4,opt,name=background_color,json=backgroundColor,proto3" json:"background_color,omitempty"`
-	IsDraft         bool                        `protobuf:"varint,5,opt,name=is_draft,json=isDraft,proto3" json:"is_draft,omitempty"`
-	Categories      []*PublicationCategoryInput `protobuf:"bytes,6,rep,name=categories,proto3" json:"categories,omitempty"`
-	MediaIds        []string                    `protobuf:"bytes,7,rep,name=media_ids,json=mediaIds,proto3" json:"media_ids,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
-}
-
 func (x *CreatePublicationRequest) Reset() {
 	*x = CreatePublicationRequest{}
-	mi := &file_publication_v1_publication_proto_msgTypes[6]
+	mi := &file_publication_v1_publication_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -531,7 +346,7 @@ func (x *CreatePublicationRequest) String() string {
 func (*CreatePublicationRequest) ProtoMessage() {}
 
 func (x *CreatePublicationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[6]
+	mi := &file_publication_v1_publication_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -544,7 +359,7 @@ func (x *CreatePublicationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatePublicationRequest.ProtoReflect.Descriptor instead.
 func (*CreatePublicationRequest) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{6}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *CreatePublicationRequest) GetUserId() string {
@@ -568,13 +383,6 @@ func (x *CreatePublicationRequest) GetContentJson() []byte {
 	return nil
 }
 
-func (x *CreatePublicationRequest) GetBackgroundColor() string {
-	if x != nil {
-		return x.BackgroundColor
-	}
-	return ""
-}
-
 func (x *CreatePublicationRequest) GetIsDraft() bool {
 	if x != nil {
 		return x.IsDraft
@@ -582,7 +390,7 @@ func (x *CreatePublicationRequest) GetIsDraft() bool {
 	return false
 }
 
-func (x *CreatePublicationRequest) GetCategories() []*PublicationCategoryInput {
+func (x *CreatePublicationRequest) GetCategories() []string {
 	if x != nil {
 		return x.Categories
 	}
@@ -605,7 +413,7 @@ type CreatePublicationResponse struct {
 
 func (x *CreatePublicationResponse) Reset() {
 	*x = CreatePublicationResponse{}
-	mi := &file_publication_v1_publication_proto_msgTypes[7]
+	mi := &file_publication_v1_publication_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -617,7 +425,7 @@ func (x *CreatePublicationResponse) String() string {
 func (*CreatePublicationResponse) ProtoMessage() {}
 
 func (x *CreatePublicationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[7]
+	mi := &file_publication_v1_publication_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -630,7 +438,7 @@ func (x *CreatePublicationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatePublicationResponse.ProtoReflect.Descriptor instead.
 func (*CreatePublicationResponse) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{7}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CreatePublicationResponse) GetPublication() *Publication {
@@ -641,26 +449,25 @@ func (x *CreatePublicationResponse) GetPublication() *Publication {
 }
 
 type UpdatePublicationRequest struct {
-	state             protoimpl.MessageState      `protogen:"open.v1"`
-	Id                string                      `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	ActorId           string                      `protobuf:"bytes,2,opt,name=actor_id,json=actorId,proto3" json:"actor_id,omitempty"`
-	IsAdmin           bool                        `protobuf:"varint,3,opt,name=is_admin,json=isAdmin,proto3" json:"is_admin,omitempty"`
-	Title             *string                     `protobuf:"bytes,4,opt,name=title,proto3,oneof" json:"title,omitempty"`
-	ContentJson       []byte                      `protobuf:"bytes,5,opt,name=content_json,json=contentJson,proto3,oneof" json:"content_json,omitempty"`
-	BackgroundColor   *string                     `protobuf:"bytes,6,opt,name=background_color,json=backgroundColor,proto3,oneof" json:"background_color,omitempty"`
-	IsDraft           *bool                       `protobuf:"varint,7,opt,name=is_draft,json=isDraft,proto3,oneof" json:"is_draft,omitempty"`
-	ReplaceCategories bool                        `protobuf:"varint,8,opt,name=replace_categories,json=replaceCategories,proto3" json:"replace_categories,omitempty"`
-	Categories        []*PublicationCategoryInput `protobuf:"bytes,9,rep,name=categories,proto3" json:"categories,omitempty"`
-	ReplaceMedia      bool                        `protobuf:"varint,10,opt,name=replace_media,json=replaceMedia,proto3" json:"replace_media,omitempty"`
-	MediaIds          []string                    `protobuf:"bytes,11,rep,name=media_ids,json=mediaIds,proto3" json:"media_ids,omitempty"`
-	IsAutosave        bool                        `protobuf:"varint,12,opt,name=is_autosave,json=isAutosave,proto3" json:"is_autosave,omitempty"`
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Id                string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	ActorId           string                 `protobuf:"bytes,2,opt,name=actor_id,json=actorId,proto3" json:"actor_id,omitempty"`
+	IsAdmin           bool                   `protobuf:"varint,3,opt,name=is_admin,json=isAdmin,proto3" json:"is_admin,omitempty"`
+	Title             *string                `protobuf:"bytes,4,opt,name=title,proto3,oneof" json:"title,omitempty"`
+	ContentJson       []byte                 `protobuf:"bytes,5,opt,name=content_json,json=contentJson,proto3,oneof" json:"content_json,omitempty"`
+	IsDraft           *bool                  `protobuf:"varint,6,opt,name=is_draft,json=isDraft,proto3,oneof" json:"is_draft,omitempty"`
+	ReplaceCategories bool                   `protobuf:"varint,7,opt,name=replace_categories,json=replaceCategories,proto3" json:"replace_categories,omitempty"`
+	Categories        []string               `protobuf:"bytes,8,rep,name=categories,proto3" json:"categories,omitempty"`
+	ReplaceMedia      bool                   `protobuf:"varint,9,opt,name=replace_media,json=replaceMedia,proto3" json:"replace_media,omitempty"`
+	MediaIds          []string               `protobuf:"bytes,10,rep,name=media_ids,json=mediaIds,proto3" json:"media_ids,omitempty"`
+	IsAutosave        bool                   `protobuf:"varint,11,opt,name=is_autosave,json=isAutosave,proto3" json:"is_autosave,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
 
 func (x *UpdatePublicationRequest) Reset() {
 	*x = UpdatePublicationRequest{}
-	mi := &file_publication_v1_publication_proto_msgTypes[8]
+	mi := &file_publication_v1_publication_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -672,7 +479,7 @@ func (x *UpdatePublicationRequest) String() string {
 func (*UpdatePublicationRequest) ProtoMessage() {}
 
 func (x *UpdatePublicationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[8]
+	mi := &file_publication_v1_publication_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -685,7 +492,7 @@ func (x *UpdatePublicationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdatePublicationRequest.ProtoReflect.Descriptor instead.
 func (*UpdatePublicationRequest) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{8}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *UpdatePublicationRequest) GetId() string {
@@ -723,13 +530,6 @@ func (x *UpdatePublicationRequest) GetContentJson() []byte {
 	return nil
 }
 
-func (x *UpdatePublicationRequest) GetBackgroundColor() string {
-	if x != nil && x.BackgroundColor != nil {
-		return *x.BackgroundColor
-	}
-	return ""
-}
-
 func (x *UpdatePublicationRequest) GetIsDraft() bool {
 	if x != nil && x.IsDraft != nil {
 		return *x.IsDraft
@@ -744,7 +544,7 @@ func (x *UpdatePublicationRequest) GetReplaceCategories() bool {
 	return false
 }
 
-func (x *UpdatePublicationRequest) GetCategories() []*PublicationCategoryInput {
+func (x *UpdatePublicationRequest) GetCategories() []string {
 	if x != nil {
 		return x.Categories
 	}
@@ -782,7 +582,7 @@ type UpdatePublicationResponse struct {
 
 func (x *UpdatePublicationResponse) Reset() {
 	*x = UpdatePublicationResponse{}
-	mi := &file_publication_v1_publication_proto_msgTypes[9]
+	mi := &file_publication_v1_publication_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -794,7 +594,7 @@ func (x *UpdatePublicationResponse) String() string {
 func (*UpdatePublicationResponse) ProtoMessage() {}
 
 func (x *UpdatePublicationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[9]
+	mi := &file_publication_v1_publication_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -807,7 +607,7 @@ func (x *UpdatePublicationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdatePublicationResponse.ProtoReflect.Descriptor instead.
 func (*UpdatePublicationResponse) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{9}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *UpdatePublicationResponse) GetPublication() *Publication {
@@ -835,7 +635,7 @@ type DeletePublicationRequest struct {
 
 func (x *DeletePublicationRequest) Reset() {
 	*x = DeletePublicationRequest{}
-	mi := &file_publication_v1_publication_proto_msgTypes[10]
+	mi := &file_publication_v1_publication_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -847,7 +647,7 @@ func (x *DeletePublicationRequest) String() string {
 func (*DeletePublicationRequest) ProtoMessage() {}
 
 func (x *DeletePublicationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[10]
+	mi := &file_publication_v1_publication_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -860,7 +660,7 @@ func (x *DeletePublicationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePublicationRequest.ProtoReflect.Descriptor instead.
 func (*DeletePublicationRequest) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{10}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *DeletePublicationRequest) GetId() string {
@@ -892,7 +692,7 @@ type DeletePublicationResponse struct {
 
 func (x *DeletePublicationResponse) Reset() {
 	*x = DeletePublicationResponse{}
-	mi := &file_publication_v1_publication_proto_msgTypes[11]
+	mi := &file_publication_v1_publication_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -904,7 +704,7 @@ func (x *DeletePublicationResponse) String() string {
 func (*DeletePublicationResponse) ProtoMessage() {}
 
 func (x *DeletePublicationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[11]
+	mi := &file_publication_v1_publication_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -917,7 +717,7 @@ func (x *DeletePublicationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePublicationResponse.ProtoReflect.Descriptor instead.
 func (*DeletePublicationResponse) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{11}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{9}
 }
 
 type GetPublicationRequest struct {
@@ -931,7 +731,7 @@ type GetPublicationRequest struct {
 
 func (x *GetPublicationRequest) Reset() {
 	*x = GetPublicationRequest{}
-	mi := &file_publication_v1_publication_proto_msgTypes[12]
+	mi := &file_publication_v1_publication_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -943,7 +743,7 @@ func (x *GetPublicationRequest) String() string {
 func (*GetPublicationRequest) ProtoMessage() {}
 
 func (x *GetPublicationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[12]
+	mi := &file_publication_v1_publication_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -956,7 +756,7 @@ func (x *GetPublicationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPublicationRequest.ProtoReflect.Descriptor instead.
 func (*GetPublicationRequest) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{12}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *GetPublicationRequest) GetId() string {
@@ -989,7 +789,7 @@ type GetPublicationResponse struct {
 
 func (x *GetPublicationResponse) Reset() {
 	*x = GetPublicationResponse{}
-	mi := &file_publication_v1_publication_proto_msgTypes[13]
+	mi := &file_publication_v1_publication_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1001,7 +801,7 @@ func (x *GetPublicationResponse) String() string {
 func (*GetPublicationResponse) ProtoMessage() {}
 
 func (x *GetPublicationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[13]
+	mi := &file_publication_v1_publication_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1014,7 +814,7 @@ func (x *GetPublicationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPublicationResponse.ProtoReflect.Descriptor instead.
 func (*GetPublicationResponse) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{13}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *GetPublicationResponse) GetPublication() *Publication {
@@ -1036,7 +836,7 @@ type ListPublicationsRequest struct {
 
 func (x *ListPublicationsRequest) Reset() {
 	*x = ListPublicationsRequest{}
-	mi := &file_publication_v1_publication_proto_msgTypes[14]
+	mi := &file_publication_v1_publication_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1048,7 +848,7 @@ func (x *ListPublicationsRequest) String() string {
 func (*ListPublicationsRequest) ProtoMessage() {}
 
 func (x *ListPublicationsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[14]
+	mi := &file_publication_v1_publication_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1061,7 +861,7 @@ func (x *ListPublicationsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPublicationsRequest.ProtoReflect.Descriptor instead.
 func (*ListPublicationsRequest) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{14}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ListPublicationsRequest) GetPagination() *v1.PaginationRequest {
@@ -1102,7 +902,7 @@ type ListPublicationsResponse struct {
 
 func (x *ListPublicationsResponse) Reset() {
 	*x = ListPublicationsResponse{}
-	mi := &file_publication_v1_publication_proto_msgTypes[15]
+	mi := &file_publication_v1_publication_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1114,7 +914,7 @@ func (x *ListPublicationsResponse) String() string {
 func (*ListPublicationsResponse) ProtoMessage() {}
 
 func (x *ListPublicationsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[15]
+	mi := &file_publication_v1_publication_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1127,7 +927,7 @@ func (x *ListPublicationsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPublicationsResponse.ProtoReflect.Descriptor instead.
 func (*ListPublicationsResponse) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{15}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ListPublicationsResponse) GetPublications() []*Publication {
@@ -1155,7 +955,7 @@ type ListPublicationsByAuthorsRequest struct {
 
 func (x *ListPublicationsByAuthorsRequest) Reset() {
 	*x = ListPublicationsByAuthorsRequest{}
-	mi := &file_publication_v1_publication_proto_msgTypes[16]
+	mi := &file_publication_v1_publication_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1167,7 +967,7 @@ func (x *ListPublicationsByAuthorsRequest) String() string {
 func (*ListPublicationsByAuthorsRequest) ProtoMessage() {}
 
 func (x *ListPublicationsByAuthorsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[16]
+	mi := &file_publication_v1_publication_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1180,7 +980,7 @@ func (x *ListPublicationsByAuthorsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPublicationsByAuthorsRequest.ProtoReflect.Descriptor instead.
 func (*ListPublicationsByAuthorsRequest) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{16}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ListPublicationsByAuthorsRequest) GetAuthorIds() []string {
@@ -1214,7 +1014,7 @@ type ListPublicationsByAuthorsResponse struct {
 
 func (x *ListPublicationsByAuthorsResponse) Reset() {
 	*x = ListPublicationsByAuthorsResponse{}
-	mi := &file_publication_v1_publication_proto_msgTypes[17]
+	mi := &file_publication_v1_publication_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1226,7 +1026,7 @@ func (x *ListPublicationsByAuthorsResponse) String() string {
 func (*ListPublicationsByAuthorsResponse) ProtoMessage() {}
 
 func (x *ListPublicationsByAuthorsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[17]
+	mi := &file_publication_v1_publication_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1239,7 +1039,7 @@ func (x *ListPublicationsByAuthorsResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use ListPublicationsByAuthorsResponse.ProtoReflect.Descriptor instead.
 func (*ListPublicationsByAuthorsResponse) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{17}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ListPublicationsByAuthorsResponse) GetPublications() []*Publication {
@@ -1268,7 +1068,7 @@ type ListPublicationsByUserRequest struct {
 
 func (x *ListPublicationsByUserRequest) Reset() {
 	*x = ListPublicationsByUserRequest{}
-	mi := &file_publication_v1_publication_proto_msgTypes[18]
+	mi := &file_publication_v1_publication_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1280,7 +1080,7 @@ func (x *ListPublicationsByUserRequest) String() string {
 func (*ListPublicationsByUserRequest) ProtoMessage() {}
 
 func (x *ListPublicationsByUserRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[18]
+	mi := &file_publication_v1_publication_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1293,7 +1093,7 @@ func (x *ListPublicationsByUserRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPublicationsByUserRequest.ProtoReflect.Descriptor instead.
 func (*ListPublicationsByUserRequest) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{18}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ListPublicationsByUserRequest) GetUserId() string {
@@ -1334,7 +1134,7 @@ type ListPublicationsByUserResponse struct {
 
 func (x *ListPublicationsByUserResponse) Reset() {
 	*x = ListPublicationsByUserResponse{}
-	mi := &file_publication_v1_publication_proto_msgTypes[19]
+	mi := &file_publication_v1_publication_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1346,7 +1146,7 @@ func (x *ListPublicationsByUserResponse) String() string {
 func (*ListPublicationsByUserResponse) ProtoMessage() {}
 
 func (x *ListPublicationsByUserResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[19]
+	mi := &file_publication_v1_publication_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1359,7 +1159,7 @@ func (x *ListPublicationsByUserResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPublicationsByUserResponse.ProtoReflect.Descriptor instead.
 func (*ListPublicationsByUserResponse) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{19}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ListPublicationsByUserResponse) GetPublications() []*Publication {
@@ -1385,7 +1185,7 @@ type ListCategoriesRequest struct {
 
 func (x *ListCategoriesRequest) Reset() {
 	*x = ListCategoriesRequest{}
-	mi := &file_publication_v1_publication_proto_msgTypes[20]
+	mi := &file_publication_v1_publication_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1397,7 +1197,7 @@ func (x *ListCategoriesRequest) String() string {
 func (*ListCategoriesRequest) ProtoMessage() {}
 
 func (x *ListCategoriesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[20]
+	mi := &file_publication_v1_publication_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1410,7 +1210,7 @@ func (x *ListCategoriesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCategoriesRequest.ProtoReflect.Descriptor instead.
 func (*ListCategoriesRequest) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{20}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ListCategoriesRequest) GetSearch() string {
@@ -1429,7 +1229,7 @@ type ListCategoriesResponse struct {
 
 func (x *ListCategoriesResponse) Reset() {
 	*x = ListCategoriesResponse{}
-	mi := &file_publication_v1_publication_proto_msgTypes[21]
+	mi := &file_publication_v1_publication_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1441,7 +1241,7 @@ func (x *ListCategoriesResponse) String() string {
 func (*ListCategoriesResponse) ProtoMessage() {}
 
 func (x *ListCategoriesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[21]
+	mi := &file_publication_v1_publication_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1454,7 +1254,7 @@ func (x *ListCategoriesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCategoriesResponse.ProtoReflect.Descriptor instead.
 func (*ListCategoriesResponse) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{21}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ListCategoriesResponse) GetGroups() []*CategoryGroup {
@@ -1475,7 +1275,7 @@ type SetFavoriteRequest struct {
 
 func (x *SetFavoriteRequest) Reset() {
 	*x = SetFavoriteRequest{}
-	mi := &file_publication_v1_publication_proto_msgTypes[22]
+	mi := &file_publication_v1_publication_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1487,7 +1287,7 @@ func (x *SetFavoriteRequest) String() string {
 func (*SetFavoriteRequest) ProtoMessage() {}
 
 func (x *SetFavoriteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[22]
+	mi := &file_publication_v1_publication_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1500,7 +1300,7 @@ func (x *SetFavoriteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetFavoriteRequest.ProtoReflect.Descriptor instead.
 func (*SetFavoriteRequest) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{22}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *SetFavoriteRequest) GetUserId() string {
@@ -1534,7 +1334,7 @@ type SetFavoriteResponse struct {
 
 func (x *SetFavoriteResponse) Reset() {
 	*x = SetFavoriteResponse{}
-	mi := &file_publication_v1_publication_proto_msgTypes[23]
+	mi := &file_publication_v1_publication_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1546,7 +1346,7 @@ func (x *SetFavoriteResponse) String() string {
 func (*SetFavoriteResponse) ProtoMessage() {}
 
 func (x *SetFavoriteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[23]
+	mi := &file_publication_v1_publication_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1559,7 +1359,7 @@ func (x *SetFavoriteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetFavoriteResponse.ProtoReflect.Descriptor instead.
 func (*SetFavoriteResponse) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{23}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *SetFavoriteResponse) GetIsFavorite() bool {
@@ -1586,7 +1386,7 @@ type CheckFavoritesBatchRequest struct {
 
 func (x *CheckFavoritesBatchRequest) Reset() {
 	*x = CheckFavoritesBatchRequest{}
-	mi := &file_publication_v1_publication_proto_msgTypes[24]
+	mi := &file_publication_v1_publication_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1598,7 +1398,7 @@ func (x *CheckFavoritesBatchRequest) String() string {
 func (*CheckFavoritesBatchRequest) ProtoMessage() {}
 
 func (x *CheckFavoritesBatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[24]
+	mi := &file_publication_v1_publication_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1611,7 +1411,7 @@ func (x *CheckFavoritesBatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckFavoritesBatchRequest.ProtoReflect.Descriptor instead.
 func (*CheckFavoritesBatchRequest) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{24}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *CheckFavoritesBatchRequest) GetUserId() string {
@@ -1637,7 +1437,7 @@ type CheckFavoritesBatchResponse struct {
 
 func (x *CheckFavoritesBatchResponse) Reset() {
 	*x = CheckFavoritesBatchResponse{}
-	mi := &file_publication_v1_publication_proto_msgTypes[25]
+	mi := &file_publication_v1_publication_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1649,7 +1449,7 @@ func (x *CheckFavoritesBatchResponse) String() string {
 func (*CheckFavoritesBatchResponse) ProtoMessage() {}
 
 func (x *CheckFavoritesBatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[25]
+	mi := &file_publication_v1_publication_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1662,7 +1462,7 @@ func (x *CheckFavoritesBatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckFavoritesBatchResponse.ProtoReflect.Descriptor instead.
 func (*CheckFavoritesBatchResponse) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{25}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *CheckFavoritesBatchResponse) GetFavorites() map[string]bool {
@@ -1683,7 +1483,7 @@ type ListFavoritesRequest struct {
 
 func (x *ListFavoritesRequest) Reset() {
 	*x = ListFavoritesRequest{}
-	mi := &file_publication_v1_publication_proto_msgTypes[26]
+	mi := &file_publication_v1_publication_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1695,7 +1495,7 @@ func (x *ListFavoritesRequest) String() string {
 func (*ListFavoritesRequest) ProtoMessage() {}
 
 func (x *ListFavoritesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[26]
+	mi := &file_publication_v1_publication_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1708,7 +1508,7 @@ func (x *ListFavoritesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFavoritesRequest.ProtoReflect.Descriptor instead.
 func (*ListFavoritesRequest) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{26}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ListFavoritesRequest) GetUserId() string {
@@ -1742,7 +1542,7 @@ type ListFavoritesResponse struct {
 
 func (x *ListFavoritesResponse) Reset() {
 	*x = ListFavoritesResponse{}
-	mi := &file_publication_v1_publication_proto_msgTypes[27]
+	mi := &file_publication_v1_publication_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1754,7 +1554,7 @@ func (x *ListFavoritesResponse) String() string {
 func (*ListFavoritesResponse) ProtoMessage() {}
 
 func (x *ListFavoritesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[27]
+	mi := &file_publication_v1_publication_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1767,7 +1567,7 @@ func (x *ListFavoritesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFavoritesResponse.ProtoReflect.Descriptor instead.
 func (*ListFavoritesResponse) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{27}
+	return file_publication_v1_publication_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ListFavoritesResponse) GetPublications() []*Publication {
@@ -1780,86 +1580,6 @@ func (x *ListFavoritesResponse) GetPublications() []*Publication {
 func (x *ListFavoritesResponse) GetPagination() *v1.PaginationResponse {
 	if x != nil {
 		return x.Pagination
-	}
-	return nil
-}
-
-type ListTutorialsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListTutorialsRequest) Reset() {
-	*x = ListTutorialsRequest{}
-	mi := &file_publication_v1_publication_proto_msgTypes[28]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListTutorialsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListTutorialsRequest) ProtoMessage() {}
-
-func (x *ListTutorialsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[28]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListTutorialsRequest.ProtoReflect.Descriptor instead.
-func (*ListTutorialsRequest) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{28}
-}
-
-type ListTutorialsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Tutorials     []*Tutorial            `protobuf:"bytes,1,rep,name=tutorials,proto3" json:"tutorials,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListTutorialsResponse) Reset() {
-	*x = ListTutorialsResponse{}
-	mi := &file_publication_v1_publication_proto_msgTypes[29]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListTutorialsResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListTutorialsResponse) ProtoMessage() {}
-
-func (x *ListTutorialsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_publication_v1_publication_proto_msgTypes[29]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListTutorialsResponse.ProtoReflect.Descriptor instead.
-func (*ListTutorialsResponse) Descriptor() ([]byte, []int) {
-	return file_publication_v1_publication_proto_rawDescGZIP(), []int{29}
-}
-
-func (x *ListTutorialsResponse) GetTutorials() []*Tutorial {
-	if x != nil {
-		return x.Tutorials
 	}
 	return nil
 }
@@ -1877,81 +1597,59 @@ const file_publication_v1_publication_proto_rawDesc = "" +
 	"\x06letter\x18\x01 \x01(\tR\x06letter\x128\n" +
 	"\n" +
 	"categories\x18\x02 \x03(\v2\x18.publication.v1.CategoryR\n" +
-	"categories\"\xc9\x01\n" +
-	"\x13PublicationCategory\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
-	"\vcategory_id\x18\x02 \x01(\tR\n" +
+	"categories\"o\n" +
+	"\x13PublicationCategory\x12\x1f\n" +
+	"\vcategory_id\x18\x01 \x01(\tR\n" +
 	"categoryId\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name\x12)\n" +
-	"\x10background_color\x18\x04 \x01(\tR\x0fbackgroundColor\x12\x1d\n" +
-	"\n" +
-	"text_color\x18\x05 \x01(\tR\ttextColor\x12#\n" +
-	"\rdisplay_order\x18\x06 \x01(\x05R\fdisplayOrder\"x\n" +
-	"\x18PublicationCategoryInput\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12)\n" +
-	"\x10background_color\x18\x02 \x01(\tR\x0fbackgroundColor\x12\x1d\n" +
-	"\n" +
-	"text_color\x18\x03 \x01(\tR\ttextColor\"\xd5\x03\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12#\n" +
+	"\rdisplay_order\x18\x03 \x01(\x05R\fdisplayOrder\"\xaa\x03\n" +
 	"\vPublication\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x14\n" +
 	"\x05title\x18\x03 \x01(\tR\x05title\x12!\n" +
 	"\fcontent_json\x18\x04 \x01(\fR\vcontentJson\x12\x1d\n" +
 	"\n" +
-	"plain_text\x18\x05 \x01(\tR\tplainText\x12)\n" +
-	"\x10background_color\x18\x06 \x01(\tR\x0fbackgroundColor\x12\x19\n" +
-	"\bis_draft\x18\a \x01(\bR\aisDraft\x12'\n" +
-	"\x0ffavorites_count\x18\b \x01(\x03R\x0efavoritesCount\x12\x1b\n" +
-	"\tmedia_ids\x18\t \x03(\tR\bmediaIds\x12C\n" +
+	"plain_text\x18\x05 \x01(\tR\tplainText\x12\x19\n" +
+	"\bis_draft\x18\x06 \x01(\bR\aisDraft\x12'\n" +
+	"\x0ffavorites_count\x18\a \x01(\x03R\x0efavoritesCount\x12\x1b\n" +
+	"\tmedia_ids\x18\b \x03(\tR\bmediaIds\x12C\n" +
 	"\n" +
-	"categories\x18\n" +
-	" \x03(\v2#.publication.v1.PublicationCategoryR\n" +
+	"categories\x18\t \x03(\v2#.publication.v1.PublicationCategoryR\n" +
 	"categories\x129\n" +
 	"\n" +
-	"created_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
+	"created_at\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xca\x01\n" +
-	"\bTutorial\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
-	"\x05title\x18\x02 \x01(\tR\x05title\x12 \n" +
-	"\vdescription\x18\x03 \x01(\tR\vdescription\x12#\n" +
-	"\rtutorial_type\x18\x04 \x01(\tR\ftutorialType\x12\x1a\n" +
-	"\bduration\x18\x05 \x01(\tR\bduration\x12\x14\n" +
-	"\x05image\x18\x06 \x01(\tR\x05image\x12\x1f\n" +
-	"\vbutton_text\x18\a \x01(\tR\n" +
-	"buttonText\"\x99\x02\n" +
+	"updated_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xc4\x01\n" +
 	"\x18CreatePublicationRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12!\n" +
-	"\fcontent_json\x18\x03 \x01(\fR\vcontentJson\x12)\n" +
-	"\x10background_color\x18\x04 \x01(\tR\x0fbackgroundColor\x12\x19\n" +
-	"\bis_draft\x18\x05 \x01(\bR\aisDraft\x12H\n" +
+	"\fcontent_json\x18\x03 \x01(\fR\vcontentJson\x12\x19\n" +
+	"\bis_draft\x18\x04 \x01(\bR\aisDraft\x12\x1e\n" +
 	"\n" +
-	"categories\x18\x06 \x03(\v2(.publication.v1.PublicationCategoryInputR\n" +
+	"categories\x18\x05 \x03(\tR\n" +
 	"categories\x12\x1b\n" +
-	"\tmedia_ids\x18\a \x03(\tR\bmediaIds\"Z\n" +
+	"\tmedia_ids\x18\x06 \x03(\tR\bmediaIds\"Z\n" +
 	"\x19CreatePublicationResponse\x12=\n" +
-	"\vpublication\x18\x01 \x01(\v2\x1b.publication.v1.PublicationR\vpublication\"\x8c\x04\n" +
+	"\vpublication\x18\x01 \x01(\v2\x1b.publication.v1.PublicationR\vpublication\"\x9d\x03\n" +
 	"\x18UpdatePublicationRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x19\n" +
 	"\bactor_id\x18\x02 \x01(\tR\aactorId\x12\x19\n" +
 	"\bis_admin\x18\x03 \x01(\bR\aisAdmin\x12\x19\n" +
 	"\x05title\x18\x04 \x01(\tH\x00R\x05title\x88\x01\x01\x12&\n" +
-	"\fcontent_json\x18\x05 \x01(\fH\x01R\vcontentJson\x88\x01\x01\x12.\n" +
-	"\x10background_color\x18\x06 \x01(\tH\x02R\x0fbackgroundColor\x88\x01\x01\x12\x1e\n" +
-	"\bis_draft\x18\a \x01(\bH\x03R\aisDraft\x88\x01\x01\x12-\n" +
-	"\x12replace_categories\x18\b \x01(\bR\x11replaceCategories\x12H\n" +
+	"\fcontent_json\x18\x05 \x01(\fH\x01R\vcontentJson\x88\x01\x01\x12\x1e\n" +
+	"\bis_draft\x18\x06 \x01(\bH\x02R\aisDraft\x88\x01\x01\x12-\n" +
+	"\x12replace_categories\x18\a \x01(\bR\x11replaceCategories\x12\x1e\n" +
 	"\n" +
-	"categories\x18\t \x03(\v2(.publication.v1.PublicationCategoryInputR\n" +
+	"categories\x18\b \x03(\tR\n" +
 	"categories\x12#\n" +
-	"\rreplace_media\x18\n" +
-	" \x01(\bR\freplaceMedia\x12\x1b\n" +
-	"\tmedia_ids\x18\v \x03(\tR\bmediaIds\x12\x1f\n" +
-	"\vis_autosave\x18\f \x01(\bR\n" +
+	"\rreplace_media\x18\t \x01(\bR\freplaceMedia\x12\x1b\n" +
+	"\tmedia_ids\x18\n" +
+	" \x03(\tR\bmediaIds\x12\x1f\n" +
+	"\vis_autosave\x18\v \x01(\bR\n" +
 	"isAutosaveB\b\n" +
 	"\x06_titleB\x0f\n" +
-	"\r_content_jsonB\x13\n" +
-	"\x11_background_colorB\v\n" +
+	"\r_content_jsonB\v\n" +
 	"\t_is_draft\"\x88\x01\n" +
 	"\x19UpdatePublicationResponse\x12=\n" +
 	"\vpublication\x18\x01 \x01(\v2\x1b.publication.v1.PublicationR\vpublication\x12,\n" +
@@ -2037,10 +1735,7 @@ const file_publication_v1_publication_proto_rawDesc = "" +
 	"\fpublications\x18\x01 \x03(\v2\x1b.publication.v1.PublicationR\fpublications\x12=\n" +
 	"\n" +
 	"pagination\x18\x02 \x01(\v2\x1d.common.v1.PaginationResponseR\n" +
-	"pagination\"\x16\n" +
-	"\x14ListTutorialsRequest\"O\n" +
-	"\x15ListTutorialsResponse\x126\n" +
-	"\ttutorials\x18\x01 \x03(\v2\x18.publication.v1.TutorialR\ttutorials2\xfb\t\n" +
+	"pagination2\x9d\t\n" +
 	"\x12PublicationService\x12h\n" +
 	"\x11CreatePublication\x12(.publication.v1.CreatePublicationRequest\x1a).publication.v1.CreatePublicationResponse\x12h\n" +
 	"\x11UpdatePublication\x12(.publication.v1.UpdatePublicationRequest\x1a).publication.v1.UpdatePublicationResponse\x12h\n" +
@@ -2052,8 +1747,7 @@ const file_publication_v1_publication_proto_rawDesc = "" +
 	"\x0eListCategories\x12%.publication.v1.ListCategoriesRequest\x1a&.publication.v1.ListCategoriesResponse\x12V\n" +
 	"\vSetFavorite\x12\".publication.v1.SetFavoriteRequest\x1a#.publication.v1.SetFavoriteResponse\x12n\n" +
 	"\x13CheckFavoritesBatch\x12*.publication.v1.CheckFavoritesBatchRequest\x1a+.publication.v1.CheckFavoritesBatchResponse\x12\\\n" +
-	"\rListFavorites\x12$.publication.v1.ListFavoritesRequest\x1a%.publication.v1.ListFavoritesResponse\x12\\\n" +
-	"\rListTutorials\x12$.publication.v1.ListTutorialsRequest\x1a%.publication.v1.ListTutorialsResponseBEZCgithub.com/maltira/notely/proto/gen/go/publication/v1;publicationv1b\x06proto3"
+	"\rListFavorites\x12$.publication.v1.ListFavoritesRequest\x1a%.publication.v1.ListFavoritesResponseBEZCgithub.com/maltira/notely/proto/gen/go/publication/v1;publicationv1b\x06proto3"
 
 var (
 	file_publication_v1_publication_proto_rawDescOnce sync.Once
@@ -2067,97 +1761,88 @@ func file_publication_v1_publication_proto_rawDescGZIP() []byte {
 	return file_publication_v1_publication_proto_rawDescData
 }
 
-var file_publication_v1_publication_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
+var file_publication_v1_publication_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_publication_v1_publication_proto_goTypes = []any{
 	(*Category)(nil),                          // 0: publication.v1.Category
 	(*CategoryGroup)(nil),                     // 1: publication.v1.CategoryGroup
 	(*PublicationCategory)(nil),               // 2: publication.v1.PublicationCategory
-	(*PublicationCategoryInput)(nil),          // 3: publication.v1.PublicationCategoryInput
-	(*Publication)(nil),                       // 4: publication.v1.Publication
-	(*Tutorial)(nil),                          // 5: publication.v1.Tutorial
-	(*CreatePublicationRequest)(nil),          // 6: publication.v1.CreatePublicationRequest
-	(*CreatePublicationResponse)(nil),         // 7: publication.v1.CreatePublicationResponse
-	(*UpdatePublicationRequest)(nil),          // 8: publication.v1.UpdatePublicationRequest
-	(*UpdatePublicationResponse)(nil),         // 9: publication.v1.UpdatePublicationResponse
-	(*DeletePublicationRequest)(nil),          // 10: publication.v1.DeletePublicationRequest
-	(*DeletePublicationResponse)(nil),         // 11: publication.v1.DeletePublicationResponse
-	(*GetPublicationRequest)(nil),             // 12: publication.v1.GetPublicationRequest
-	(*GetPublicationResponse)(nil),            // 13: publication.v1.GetPublicationResponse
-	(*ListPublicationsRequest)(nil),           // 14: publication.v1.ListPublicationsRequest
-	(*ListPublicationsResponse)(nil),          // 15: publication.v1.ListPublicationsResponse
-	(*ListPublicationsByAuthorsRequest)(nil),  // 16: publication.v1.ListPublicationsByAuthorsRequest
-	(*ListPublicationsByAuthorsResponse)(nil), // 17: publication.v1.ListPublicationsByAuthorsResponse
-	(*ListPublicationsByUserRequest)(nil),     // 18: publication.v1.ListPublicationsByUserRequest
-	(*ListPublicationsByUserResponse)(nil),    // 19: publication.v1.ListPublicationsByUserResponse
-	(*ListCategoriesRequest)(nil),             // 20: publication.v1.ListCategoriesRequest
-	(*ListCategoriesResponse)(nil),            // 21: publication.v1.ListCategoriesResponse
-	(*SetFavoriteRequest)(nil),                // 22: publication.v1.SetFavoriteRequest
-	(*SetFavoriteResponse)(nil),               // 23: publication.v1.SetFavoriteResponse
-	(*CheckFavoritesBatchRequest)(nil),        // 24: publication.v1.CheckFavoritesBatchRequest
-	(*CheckFavoritesBatchResponse)(nil),       // 25: publication.v1.CheckFavoritesBatchResponse
-	(*ListFavoritesRequest)(nil),              // 26: publication.v1.ListFavoritesRequest
-	(*ListFavoritesResponse)(nil),             // 27: publication.v1.ListFavoritesResponse
-	(*ListTutorialsRequest)(nil),              // 28: publication.v1.ListTutorialsRequest
-	(*ListTutorialsResponse)(nil),             // 29: publication.v1.ListTutorialsResponse
-	nil,                                       // 30: publication.v1.CheckFavoritesBatchResponse.FavoritesEntry
-	(*timestamppb.Timestamp)(nil),             // 31: google.protobuf.Timestamp
-	(*v1.PaginationRequest)(nil),              // 32: common.v1.PaginationRequest
-	(*v1.PaginationResponse)(nil),             // 33: common.v1.PaginationResponse
+	(*Publication)(nil),                       // 3: publication.v1.Publication
+	(*CreatePublicationRequest)(nil),          // 4: publication.v1.CreatePublicationRequest
+	(*CreatePublicationResponse)(nil),         // 5: publication.v1.CreatePublicationResponse
+	(*UpdatePublicationRequest)(nil),          // 6: publication.v1.UpdatePublicationRequest
+	(*UpdatePublicationResponse)(nil),         // 7: publication.v1.UpdatePublicationResponse
+	(*DeletePublicationRequest)(nil),          // 8: publication.v1.DeletePublicationRequest
+	(*DeletePublicationResponse)(nil),         // 9: publication.v1.DeletePublicationResponse
+	(*GetPublicationRequest)(nil),             // 10: publication.v1.GetPublicationRequest
+	(*GetPublicationResponse)(nil),            // 11: publication.v1.GetPublicationResponse
+	(*ListPublicationsRequest)(nil),           // 12: publication.v1.ListPublicationsRequest
+	(*ListPublicationsResponse)(nil),          // 13: publication.v1.ListPublicationsResponse
+	(*ListPublicationsByAuthorsRequest)(nil),  // 14: publication.v1.ListPublicationsByAuthorsRequest
+	(*ListPublicationsByAuthorsResponse)(nil), // 15: publication.v1.ListPublicationsByAuthorsResponse
+	(*ListPublicationsByUserRequest)(nil),     // 16: publication.v1.ListPublicationsByUserRequest
+	(*ListPublicationsByUserResponse)(nil),    // 17: publication.v1.ListPublicationsByUserResponse
+	(*ListCategoriesRequest)(nil),             // 18: publication.v1.ListCategoriesRequest
+	(*ListCategoriesResponse)(nil),            // 19: publication.v1.ListCategoriesResponse
+	(*SetFavoriteRequest)(nil),                // 20: publication.v1.SetFavoriteRequest
+	(*SetFavoriteResponse)(nil),               // 21: publication.v1.SetFavoriteResponse
+	(*CheckFavoritesBatchRequest)(nil),        // 22: publication.v1.CheckFavoritesBatchRequest
+	(*CheckFavoritesBatchResponse)(nil),       // 23: publication.v1.CheckFavoritesBatchResponse
+	(*ListFavoritesRequest)(nil),              // 24: publication.v1.ListFavoritesRequest
+	(*ListFavoritesResponse)(nil),             // 25: publication.v1.ListFavoritesResponse
+	nil,                                       // 26: publication.v1.CheckFavoritesBatchResponse.FavoritesEntry
+	(*timestamppb.Timestamp)(nil),             // 27: google.protobuf.Timestamp
+	(*v1.PaginationRequest)(nil),              // 28: common.v1.PaginationRequest
+	(*v1.PaginationResponse)(nil),             // 29: common.v1.PaginationResponse
 }
 var file_publication_v1_publication_proto_depIdxs = []int32{
 	0,  // 0: publication.v1.CategoryGroup.categories:type_name -> publication.v1.Category
 	2,  // 1: publication.v1.Publication.categories:type_name -> publication.v1.PublicationCategory
-	31, // 2: publication.v1.Publication.created_at:type_name -> google.protobuf.Timestamp
-	31, // 3: publication.v1.Publication.updated_at:type_name -> google.protobuf.Timestamp
-	3,  // 4: publication.v1.CreatePublicationRequest.categories:type_name -> publication.v1.PublicationCategoryInput
-	4,  // 5: publication.v1.CreatePublicationResponse.publication:type_name -> publication.v1.Publication
-	3,  // 6: publication.v1.UpdatePublicationRequest.categories:type_name -> publication.v1.PublicationCategoryInput
-	4,  // 7: publication.v1.UpdatePublicationResponse.publication:type_name -> publication.v1.Publication
-	4,  // 8: publication.v1.GetPublicationResponse.publication:type_name -> publication.v1.Publication
-	32, // 9: publication.v1.ListPublicationsRequest.pagination:type_name -> common.v1.PaginationRequest
-	4,  // 10: publication.v1.ListPublicationsResponse.publications:type_name -> publication.v1.Publication
-	33, // 11: publication.v1.ListPublicationsResponse.pagination:type_name -> common.v1.PaginationResponse
-	32, // 12: publication.v1.ListPublicationsByAuthorsRequest.pagination:type_name -> common.v1.PaginationRequest
-	4,  // 13: publication.v1.ListPublicationsByAuthorsResponse.publications:type_name -> publication.v1.Publication
-	33, // 14: publication.v1.ListPublicationsByAuthorsResponse.pagination:type_name -> common.v1.PaginationResponse
-	32, // 15: publication.v1.ListPublicationsByUserRequest.pagination:type_name -> common.v1.PaginationRequest
-	4,  // 16: publication.v1.ListPublicationsByUserResponse.publications:type_name -> publication.v1.Publication
-	33, // 17: publication.v1.ListPublicationsByUserResponse.pagination:type_name -> common.v1.PaginationResponse
-	1,  // 18: publication.v1.ListCategoriesResponse.groups:type_name -> publication.v1.CategoryGroup
-	30, // 19: publication.v1.CheckFavoritesBatchResponse.favorites:type_name -> publication.v1.CheckFavoritesBatchResponse.FavoritesEntry
-	32, // 20: publication.v1.ListFavoritesRequest.pagination:type_name -> common.v1.PaginationRequest
-	4,  // 21: publication.v1.ListFavoritesResponse.publications:type_name -> publication.v1.Publication
-	33, // 22: publication.v1.ListFavoritesResponse.pagination:type_name -> common.v1.PaginationResponse
-	5,  // 23: publication.v1.ListTutorialsResponse.tutorials:type_name -> publication.v1.Tutorial
-	6,  // 24: publication.v1.PublicationService.CreatePublication:input_type -> publication.v1.CreatePublicationRequest
-	8,  // 25: publication.v1.PublicationService.UpdatePublication:input_type -> publication.v1.UpdatePublicationRequest
-	10, // 26: publication.v1.PublicationService.DeletePublication:input_type -> publication.v1.DeletePublicationRequest
-	12, // 27: publication.v1.PublicationService.GetPublication:input_type -> publication.v1.GetPublicationRequest
-	14, // 28: publication.v1.PublicationService.ListPublications:input_type -> publication.v1.ListPublicationsRequest
-	16, // 29: publication.v1.PublicationService.ListPublicationsByAuthors:input_type -> publication.v1.ListPublicationsByAuthorsRequest
-	18, // 30: publication.v1.PublicationService.ListPublicationsByUser:input_type -> publication.v1.ListPublicationsByUserRequest
-	20, // 31: publication.v1.PublicationService.ListCategories:input_type -> publication.v1.ListCategoriesRequest
-	22, // 32: publication.v1.PublicationService.SetFavorite:input_type -> publication.v1.SetFavoriteRequest
-	24, // 33: publication.v1.PublicationService.CheckFavoritesBatch:input_type -> publication.v1.CheckFavoritesBatchRequest
-	26, // 34: publication.v1.PublicationService.ListFavorites:input_type -> publication.v1.ListFavoritesRequest
-	28, // 35: publication.v1.PublicationService.ListTutorials:input_type -> publication.v1.ListTutorialsRequest
-	7,  // 36: publication.v1.PublicationService.CreatePublication:output_type -> publication.v1.CreatePublicationResponse
-	9,  // 37: publication.v1.PublicationService.UpdatePublication:output_type -> publication.v1.UpdatePublicationResponse
-	11, // 38: publication.v1.PublicationService.DeletePublication:output_type -> publication.v1.DeletePublicationResponse
-	13, // 39: publication.v1.PublicationService.GetPublication:output_type -> publication.v1.GetPublicationResponse
-	15, // 40: publication.v1.PublicationService.ListPublications:output_type -> publication.v1.ListPublicationsResponse
-	17, // 41: publication.v1.PublicationService.ListPublicationsByAuthors:output_type -> publication.v1.ListPublicationsByAuthorsResponse
-	19, // 42: publication.v1.PublicationService.ListPublicationsByUser:output_type -> publication.v1.ListPublicationsByUserResponse
-	21, // 43: publication.v1.PublicationService.ListCategories:output_type -> publication.v1.ListCategoriesResponse
-	23, // 44: publication.v1.PublicationService.SetFavorite:output_type -> publication.v1.SetFavoriteResponse
-	25, // 45: publication.v1.PublicationService.CheckFavoritesBatch:output_type -> publication.v1.CheckFavoritesBatchResponse
-	27, // 46: publication.v1.PublicationService.ListFavorites:output_type -> publication.v1.ListFavoritesResponse
-	29, // 47: publication.v1.PublicationService.ListTutorials:output_type -> publication.v1.ListTutorialsResponse
-	36, // [36:48] is the sub-list for method output_type
-	24, // [24:36] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	27, // 2: publication.v1.Publication.created_at:type_name -> google.protobuf.Timestamp
+	27, // 3: publication.v1.Publication.updated_at:type_name -> google.protobuf.Timestamp
+	3,  // 4: publication.v1.CreatePublicationResponse.publication:type_name -> publication.v1.Publication
+	3,  // 5: publication.v1.UpdatePublicationResponse.publication:type_name -> publication.v1.Publication
+	3,  // 6: publication.v1.GetPublicationResponse.publication:type_name -> publication.v1.Publication
+	28, // 7: publication.v1.ListPublicationsRequest.pagination:type_name -> common.v1.PaginationRequest
+	3,  // 8: publication.v1.ListPublicationsResponse.publications:type_name -> publication.v1.Publication
+	29, // 9: publication.v1.ListPublicationsResponse.pagination:type_name -> common.v1.PaginationResponse
+	28, // 10: publication.v1.ListPublicationsByAuthorsRequest.pagination:type_name -> common.v1.PaginationRequest
+	3,  // 11: publication.v1.ListPublicationsByAuthorsResponse.publications:type_name -> publication.v1.Publication
+	29, // 12: publication.v1.ListPublicationsByAuthorsResponse.pagination:type_name -> common.v1.PaginationResponse
+	28, // 13: publication.v1.ListPublicationsByUserRequest.pagination:type_name -> common.v1.PaginationRequest
+	3,  // 14: publication.v1.ListPublicationsByUserResponse.publications:type_name -> publication.v1.Publication
+	29, // 15: publication.v1.ListPublicationsByUserResponse.pagination:type_name -> common.v1.PaginationResponse
+	1,  // 16: publication.v1.ListCategoriesResponse.groups:type_name -> publication.v1.CategoryGroup
+	26, // 17: publication.v1.CheckFavoritesBatchResponse.favorites:type_name -> publication.v1.CheckFavoritesBatchResponse.FavoritesEntry
+	28, // 18: publication.v1.ListFavoritesRequest.pagination:type_name -> common.v1.PaginationRequest
+	3,  // 19: publication.v1.ListFavoritesResponse.publications:type_name -> publication.v1.Publication
+	29, // 20: publication.v1.ListFavoritesResponse.pagination:type_name -> common.v1.PaginationResponse
+	4,  // 21: publication.v1.PublicationService.CreatePublication:input_type -> publication.v1.CreatePublicationRequest
+	6,  // 22: publication.v1.PublicationService.UpdatePublication:input_type -> publication.v1.UpdatePublicationRequest
+	8,  // 23: publication.v1.PublicationService.DeletePublication:input_type -> publication.v1.DeletePublicationRequest
+	10, // 24: publication.v1.PublicationService.GetPublication:input_type -> publication.v1.GetPublicationRequest
+	12, // 25: publication.v1.PublicationService.ListPublications:input_type -> publication.v1.ListPublicationsRequest
+	14, // 26: publication.v1.PublicationService.ListPublicationsByAuthors:input_type -> publication.v1.ListPublicationsByAuthorsRequest
+	16, // 27: publication.v1.PublicationService.ListPublicationsByUser:input_type -> publication.v1.ListPublicationsByUserRequest
+	18, // 28: publication.v1.PublicationService.ListCategories:input_type -> publication.v1.ListCategoriesRequest
+	20, // 29: publication.v1.PublicationService.SetFavorite:input_type -> publication.v1.SetFavoriteRequest
+	22, // 30: publication.v1.PublicationService.CheckFavoritesBatch:input_type -> publication.v1.CheckFavoritesBatchRequest
+	24, // 31: publication.v1.PublicationService.ListFavorites:input_type -> publication.v1.ListFavoritesRequest
+	5,  // 32: publication.v1.PublicationService.CreatePublication:output_type -> publication.v1.CreatePublicationResponse
+	7,  // 33: publication.v1.PublicationService.UpdatePublication:output_type -> publication.v1.UpdatePublicationResponse
+	9,  // 34: publication.v1.PublicationService.DeletePublication:output_type -> publication.v1.DeletePublicationResponse
+	11, // 35: publication.v1.PublicationService.GetPublication:output_type -> publication.v1.GetPublicationResponse
+	13, // 36: publication.v1.PublicationService.ListPublications:output_type -> publication.v1.ListPublicationsResponse
+	15, // 37: publication.v1.PublicationService.ListPublicationsByAuthors:output_type -> publication.v1.ListPublicationsByAuthorsResponse
+	17, // 38: publication.v1.PublicationService.ListPublicationsByUser:output_type -> publication.v1.ListPublicationsByUserResponse
+	19, // 39: publication.v1.PublicationService.ListCategories:output_type -> publication.v1.ListCategoriesResponse
+	21, // 40: publication.v1.PublicationService.SetFavorite:output_type -> publication.v1.SetFavoriteResponse
+	23, // 41: publication.v1.PublicationService.CheckFavoritesBatch:output_type -> publication.v1.CheckFavoritesBatchResponse
+	25, // 42: publication.v1.PublicationService.ListFavorites:output_type -> publication.v1.ListFavoritesResponse
+	32, // [32:43] is the sub-list for method output_type
+	21, // [21:32] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_publication_v1_publication_proto_init() }
@@ -2165,15 +1850,15 @@ func file_publication_v1_publication_proto_init() {
 	if File_publication_v1_publication_proto != nil {
 		return
 	}
-	file_publication_v1_publication_proto_msgTypes[8].OneofWrappers = []any{}
-	file_publication_v1_publication_proto_msgTypes[12].OneofWrappers = []any{}
+	file_publication_v1_publication_proto_msgTypes[6].OneofWrappers = []any{}
+	file_publication_v1_publication_proto_msgTypes[10].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_publication_v1_publication_proto_rawDesc), len(file_publication_v1_publication_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   31,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

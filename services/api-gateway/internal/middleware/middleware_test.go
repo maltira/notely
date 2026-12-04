@@ -263,3 +263,65 @@ func TestCORSAndCheckOrigin(t *testing.T) {
 		t.Fatalf("OPTIONS status = %d, want 204", rec.Code)
 	}
 }
+
+func TestOptionalActiveUserMiddleware(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	jwtMgr, err := pkgjwt.NewManager("gateway-unit-test-secret-32bytes!", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	adminToken, _, _ := jwtMgr.GenerateAccessToken("u-admin", "s-1", "admin")
+
+	var gotUserID, gotRole string
+	capture := func(c *gin.Context) {
+		gotUserID = c.GetString(CtxUserID)
+		gotRole = c.GetString(CtxRole)
+		c.Status(http.StatusOK)
+	}
+
+	// 1. Разжалованный админ (в JWT role=admin, в identity role=user) получает свежую роль "user"
+	rDemoted := gin.New()
+	rDemoted.Use(RequestID(), OptionalAuth(jwtMgr), OptionalActiveUser(nil, &fakeInternalClient{
+		access: &identityv1.CheckUserAccessResponse{Exists: true, IsBlock: false, Role: identityv1.UserRole_USER_ROLE_USER, SessionActive: true},
+	}, time.Second, log))
+	rDemoted.GET("/pub", capture)
+
+	req := httptest.NewRequest(http.MethodGet, "/pub", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	rec := httptest.NewRecorder()
+	rDemoted.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || gotUserID != "u-admin" || gotRole != "user" {
+		t.Fatalf("demoted admin unexpected: code=%d uid=%q role=%q", rec.Code, gotUserID, gotRole)
+	}
+
+	// 2. Отозванная сессия сбрасывает viewer в анонима (не отдаёт привилегии)
+	rRevoked := gin.New()
+	rRevoked.Use(RequestID(), OptionalAuth(jwtMgr), OptionalActiveUser(&fakeAccessCache{revoked: true}, &fakeInternalClient{
+		access: &identityv1.CheckUserAccessResponse{Exists: true, IsBlock: false, Role: identityv1.UserRole_USER_ROLE_ADMIN, SessionActive: true},
+	}, time.Second, log))
+	rRevoked.GET("/pub", capture)
+
+	req = httptest.NewRequest(http.MethodGet, "/pub", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	rec = httptest.NewRecorder()
+	rRevoked.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || gotUserID != "" || gotRole != "" {
+		t.Fatalf("revoked session must downgrade to anonymous: code=%d uid=%q role=%q", rec.Code, gotUserID, gotRole)
+	}
+
+	// 3. Заблокированный пользователь также сбрасывается в анонима
+	rBlocked := gin.New()
+	rBlocked.Use(RequestID(), OptionalAuth(jwtMgr), OptionalActiveUser(nil, &fakeInternalClient{
+		access: &identityv1.CheckUserAccessResponse{Exists: true, IsBlock: true, Role: identityv1.UserRole_USER_ROLE_ADMIN, SessionActive: true},
+	}, time.Second, log))
+	rBlocked.GET("/pub", capture)
+
+	req = httptest.NewRequest(http.MethodGet, "/pub", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	rec = httptest.NewRecorder()
+	rBlocked.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || gotUserID != "" || gotRole != "" {
+		t.Fatalf("blocked user must downgrade to anonymous: code=%d uid=%q role=%q", rec.Code, gotUserID, gotRole)
+	}
+}

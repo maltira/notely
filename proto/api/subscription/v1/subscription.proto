@@ -8,10 +8,9 @@ import "google/protobuf/timestamp.proto";
 option go_package = "github.com/maltira/notely/proto/gen/go/subscription/v1;subscriptionv1";
 
 message SubscriptionItem {
-  string id = 1;
-  string user_id = 2;
-  string target_id = 3;
-  google.protobuf.Timestamp created_at = 4;
+  string user_id = 1;
+  string target_id = 2;
+  google.protobuf.Timestamp created_at = 3;
 }
 
 service SubscriptionService {
@@ -83,16 +82,24 @@ message GetStatsResponse {
 
 message GetFollowingIDsRequest {
   string user_id = 1;
+  string cursor = 2;
+  int32 limit = 3;
 }
 
 message GetFollowingIDsResponse {
   repeated string target_ids = 1;
+  string next_cursor = 2;
+  bool has_more = 3;
 }
 
 message GetSubscriberIDsRequest {
   string author_id = 1;
+  string cursor = 2;
+  int32 limit = 3;
 }
 
 message GetSubscriberIDsResponse {
   repeated string subscriber_ids = 1;
+  string next_cursor = 2;
+  bool has_more = 3;
 }

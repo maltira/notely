@@ -275,6 +275,68 @@ services:
     networks:
       - notely-network
 
+  publication-service:
+    build:
+      context: .
+      dockerfile: services/publication-service/Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+        GOSUMDB: ${GOSUMDB:-sum.golang.org}
+    container_name: notely-publication
+    restart: unless-stopped
+    environment:
+      ENV: ${ENV:-development}
+      PORT: ${PUBLICATION_PORT:-8002}
+      DATABASE_URL: postgres://${PUBLICATION_DB_USER:-publication_user}:${PUBLICATION_DB_PASS:-publication_dev_pass}@postgres:5432/${PUBLICATION_DB_NAME:-publication_db}?sslmode=disable
+      KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:29092}
+      KAFKA_CONSUMER_GROUP: publication-service
+    healthcheck:
+      test: ["CMD", "./publication", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+    networks:
+      - notely-network
+
+  subscription-service:
+    build:
+      context: .
+      dockerfile: services/subscription-service/Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+        GOSUMDB: ${GOSUMDB:-sum.golang.org}
+    container_name: notely-subscription
+    restart: unless-stopped
+    environment:
+      ENV: ${ENV:-development}
+      PORT: ${SUBSCRIPTION_PORT:-8003}
+      DATABASE_URL: postgres://${SUBSCRIPTION_DB_USER:-subscription_user}:${SUBSCRIPTION_DB_PASS:-subscription_dev_pass}@postgres:5432/${SUBSCRIPTION_DB_NAME:-subscription_db}?sslmode=disable
+      KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:29092}
+      KAFKA_CONSUMER_GROUP: subscription-service
+    healthcheck:
+      test: ["CMD", "./subscription", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+    networks:
+      - notely-network
+
   api-gateway:
     build:
       context: .
@@ -288,6 +350,8 @@ services:
       ENV: ${ENV:-development}
       PORT: ${GATEWAY_PORT:-8000}
       IDENTITY_ADDR: identity-service:${IDENTITY_PORT:-8001}
+      PUBLICATION_ADDR: publication-service:${PUBLICATION_PORT:-8002}
+      SUBSCRIPTION_ADDR: subscription-service:${SUBSCRIPTION_PORT:-8003}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       JWT_SECRET: ${JWT_SECRET:-change-me-dev-secret-at-least-32-bytes-long}
       GRPC_TIMEOUT: ${GRPC_TIMEOUT:-5s}
@@ -306,6 +370,10 @@ services:
       redis:
         condition: service_healthy
       identity-service:
+        condition: service_healthy
+      publication-service:
+        condition: service_healthy
+      subscription-service:
         condition: service_healthy
     networks:
       - notely-network

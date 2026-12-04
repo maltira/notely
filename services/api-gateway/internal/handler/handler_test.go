@@ -12,7 +12,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/maltira/notely/pkg/apperr"
 	identityv1 "github.com/maltira/notely/proto/gen/go/identity/v1"
+	publicationv1 "github.com/maltira/notely/proto/gen/go/publication/v1"
+	subscriptionv1 "github.com/maltira/notely/proto/gen/go/subscription/v1"
 	"github.com/maltira/notely/services/api-gateway/internal/middleware"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -52,6 +55,16 @@ func (f *fakeIdentityClient) DisableTwoFactor(_ context.Context, req *identityv1
 		return f.disable2FAFn(req)
 	}
 	return &identityv1.DisableTwoFactorResponse{}, nil
+}
+
+func (f *fakeIdentityClient) GetUserByID(_ context.Context, req *identityv1.GetUserByIDRequest, _ ...grpc.CallOption) (*identityv1.GetUserByIDResponse, error) {
+	return &identityv1.GetUserByIDResponse{
+		User: &identityv1.User{
+			Id:   req.GetUserId(),
+			Name: "Author Zero",
+			Role: identityv1.UserRole_USER_ROLE_USER,
+		},
+	}, nil
 }
 
 func (f *fakeIdentityClient) ListUsers(_ context.Context, _ *identityv1.ListUsersRequest, _ ...grpc.CallOption) (*identityv1.ListUsersResponse, error) {
@@ -113,13 +126,14 @@ func TestAdminSelfProtectionAndBlockValidation(t *testing.T) {
 	adminID := uuid.NewString()
 	otherID := uuid.NewString()
 
-	h := NewUsersHandler(&fakeIdentityClient{}, time.Second)
+	h := NewUsersHandler(&fakeIdentityClient{}, &fakeSubClient{}, time.Second, nil)
 	r := gin.New()
 	r.Use(middleware.RequestID(), func(c *gin.Context) {
 		c.Set(middleware.CtxUserID, adminID)
 		c.Next()
 	})
 	r.GET("/authors", h.ListAuthors)
+	r.GET("/authors/:id", h.GetAuthorByID)
 	r.PATCH("/admin/users/:id/block", h.AdminSetUserBlock)
 	r.PUT("/admin/users/:id", h.AdminUpdateUser)
 	r.DELETE("/admin/users/:id", h.AdminDeleteUser)
@@ -131,9 +145,9 @@ func TestAdminSelfProtectionAndBlockValidation(t *testing.T) {
 		t.Fatalf("empty body on /block = %d, want 400", rec.Code)
 	}
 
-	// 2. Самоблокировка -> 403
+	// 2. Самоблокировка (включая UUID в верхнем регистре) -> 403
 	rec = httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/admin/users/"+adminID+"/block", bytes.NewBufferString(`{"is_block":true}`)))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/admin/users/"+strings.ToUpper(adminID)+"/block", bytes.NewBufferString(`{"is_block":true}`)))
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("self-block = %d, want 403", rec.Code)
 	}
@@ -168,6 +182,23 @@ func TestAdminSelfProtectionAndBlockValidation(t *testing.T) {
 	raw := rec.Body.String()
 	if strings.Contains(raw, "secret@example.com") || strings.Contains(raw, "two_factor_method") {
 		t.Fatalf("private fields leaked in public /authors: %s", raw)
+	}
+
+	// 7. Детальный профиль /authors/:id всегда возвращает нулевые followers_count и following_count
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/authors/"+otherID, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get author by id = %d, want 200", rec.Code)
+	}
+	var authorResp map[string]map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &authorResp); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := authorResp["author"]["followers_count"]; !ok {
+		t.Fatalf("expected followers_count in JSON even when 0: %s", rec.Body.String())
+	}
+	if _, ok := authorResp["author"]["following_count"]; !ok {
+		t.Fatalf("expected following_count in JSON even when 0: %s", rec.Body.String())
 	}
 }
 
@@ -234,5 +265,156 @@ func TestSettingsUUIDAndTwoFactorHandlers(t *testing.T) {
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/settings/2fa/disable", bytes.NewBufferString(`{"password":"Password#1","code":"123456"}`)))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Двухфакторная аутентификация отключена") {
 		t.Fatalf("DisableTwoFactor step 2 unexpected: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+type fakePubClient struct {
+	publicationv1.PublicationServiceClient
+	lastCreate    *publicationv1.CreatePublicationRequest
+	lastAuthorIDs []string
+}
+
+func (f *fakePubClient) CreatePublication(_ context.Context, req *publicationv1.CreatePublicationRequest, _ ...grpc.CallOption) (*publicationv1.CreatePublicationResponse, error) {
+	f.lastCreate = req
+	return &publicationv1.CreatePublicationResponse{
+		Publication: &publicationv1.Publication{
+			Id:          uuid.NewString(),
+			UserId:      req.GetUserId(),
+			Title:       req.GetTitle(),
+			ContentJson: req.GetContentJson(),
+		},
+	}, nil
+}
+
+func (f *fakePubClient) ListPublicationsByAuthors(_ context.Context, req *publicationv1.ListPublicationsByAuthorsRequest, _ ...grpc.CallOption) (*publicationv1.ListPublicationsByAuthorsResponse, error) {
+	f.lastAuthorIDs = req.GetAuthorIds()
+	return &publicationv1.ListPublicationsByAuthorsResponse{}, nil
+}
+
+func (f *fakePubClient) CheckFavoritesBatch(_ context.Context, _ *publicationv1.CheckFavoritesBatchRequest, _ ...grpc.CallOption) (*publicationv1.CheckFavoritesBatchResponse, error) {
+	return &publicationv1.CheckFavoritesBatchResponse{Favorites: map[string]bool{}}, nil
+}
+
+type fakeSubClient struct {
+	subscriptionv1.SubscriptionServiceClient
+	subscribed bool
+}
+
+func (f *fakeSubClient) Subscribe(_ context.Context, _ *subscriptionv1.SubscribeRequest, _ ...grpc.CallOption) (*subscriptionv1.SubscribeResponse, error) {
+	f.subscribed = true
+	return &subscriptionv1.SubscribeResponse{}, nil
+}
+
+func (f *fakeSubClient) GetStats(_ context.Context, _ *subscriptionv1.GetStatsRequest, _ ...grpc.CallOption) (*subscriptionv1.GetStatsResponse, error) {
+	return &subscriptionv1.GetStatsResponse{FollowersCount: 0, FollowingCount: 0}, nil
+}
+
+func (f *fakeSubClient) CheckBatchSubscribed(_ context.Context, _ *subscriptionv1.CheckBatchSubscribedRequest, _ ...grpc.CallOption) (*subscriptionv1.CheckBatchSubscribedResponse, error) {
+	return &subscriptionv1.CheckBatchSubscribedResponse{Subscribed: map[string]bool{}}, nil
+}
+
+type fakeSubInternalClient struct {
+	subscriptionv1.SubscriptionInternalServiceClient
+	pages map[string]*subscriptionv1.GetFollowingIDsResponse
+}
+
+func (f *fakeSubInternalClient) GetFollowingIDs(_ context.Context, req *subscriptionv1.GetFollowingIDsRequest, _ ...grpc.CallOption) (*subscriptionv1.GetFollowingIDsResponse, error) {
+	if resp, ok := f.pages[req.GetCursor()]; ok {
+		return resp, nil
+	}
+	return &subscriptionv1.GetFollowingIDsResponse{}, nil
+}
+
+type fakeIDInternal struct {
+	identityv1.IdentityInternalServiceClient
+	access *identityv1.CheckUserAccessResponse
+}
+
+func (f *fakeIDInternal) CheckUserAccess(_ context.Context, _ *identityv1.CheckUserAccessRequest, _ ...grpc.CallOption) (*identityv1.CheckUserAccessResponse, error) {
+	return f.access, nil
+}
+
+func TestPublicationsAndSubscriptionsGatewayHandlers(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	userID := uuid.NewString()
+	targetID := uuid.NewString()
+	a1 := uuid.NewString()
+	a2 := uuid.NewString()
+
+	pubCli := &fakePubClient{}
+	subInternal := &fakeSubInternalClient{
+		pages: map[string]*subscriptionv1.GetFollowingIDsResponse{
+			"": {TargetIds: []string{a1}, NextCursor: a1, HasMore: true},
+			a1: {TargetIds: []string{a2}, NextCursor: "", HasMore: false},
+		},
+	}
+	pubH := NewPublicationsHandler(pubCli, subInternal, nil, time.Second, nil)
+
+	subCli := &fakeSubClient{}
+	subHMissing := NewSubscriptionsHandler(subCli, &fakeIDInternal{access: &identityv1.CheckUserAccessResponse{Exists: false}}, time.Second, nil)
+	subHBlocked := NewSubscriptionsHandler(subCli, &fakeIDInternal{access: &identityv1.CheckUserAccessResponse{Exists: true, IsBlock: true}}, time.Second, nil)
+	subHValid := NewSubscriptionsHandler(subCli, &fakeIDInternal{access: &identityv1.CheckUserAccessResponse{Exists: true}}, time.Second, nil)
+
+	r := gin.New()
+	r.Use(middleware.RequestID(), func(c *gin.Context) {
+		c.Set(middleware.CtxUserID, userID)
+		c.Next()
+	})
+	r.POST("/publications", pubH.CreatePublication)
+	r.GET("/publications/following", pubH.GetFollowingFeed)
+	r.POST("/subscriptions/missing/:target_id", subHMissing.Subscribe)
+	r.POST("/subscriptions/blocked/:target_id", subHBlocked.Subscribe)
+	r.POST("/subscriptions/:target_id", subHValid.Subscribe)
+
+	// 1. CreatePublication всегда берёт user_id из JWT-контекста
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/publications", bytes.NewBufferString(`{"title":"Привет","content":{"type":"doc","content":[]},"categories":["Go"]}`)))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("CreatePublication = %d, want 201 (%s)", rec.Code, rec.Body.String())
+	}
+	if pubCli.lastCreate.GetUserId() != userID {
+		t.Fatalf("CreatePublication user_id = %q, want %q", pubCli.lastCreate.GetUserId(), userID)
+	}
+
+	// 2. GetFollowingFeed собирает все страницы cursor-пагинации GetFollowingIDs
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/publications/following", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GetFollowingFeed = %d, want 200", rec.Code)
+	}
+	if len(pubCli.lastAuthorIDs) != 2 || pubCli.lastAuthorIDs[0] != a1 || pubCli.lastAuthorIDs[1] != a2 {
+		t.Fatalf("expected 2 paginated author IDs, got %v", pubCli.lastAuthorIDs)
+	}
+
+	// 3. Самоподписка (в том числе в верхнем регистре) -> 400 SELF_SUBSCRIBE
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/subscriptions/"+strings.ToUpper(userID), nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("self-subscribe = %d, want 400", rec.Code)
+	}
+	var errResp apperr.HTTPResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil || errResp.Reason != apperr.ReasonSelfSubscribe {
+		t.Fatalf("expected SELF_SUBSCRIBE reason, got %+v err=%v", errResp, err)
+	}
+
+	// 4. Подписка на несуществующего пользователя -> 404
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/subscriptions/missing/"+targetID, nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("subscribe missing target = %d, want 404", rec.Code)
+	}
+
+	// 5. Подписка на заблокированного пользователя -> 403 USER_BLOCKED
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/subscriptions/blocked/"+targetID, nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("subscribe blocked target = %d, want 403", rec.Code)
+	}
+
+	// 6. Подписка на существующего пользователя -> 200
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/subscriptions/"+targetID, nil))
+	if rec.Code != http.StatusOK || !subCli.subscribed {
+		t.Fatalf("valid subscribe = %d subscribed=%v", rec.Code, subCli.subscribed)
 	}
 }
