@@ -309,7 +309,184 @@ paths:
       parameters:
         - $ref: '#/components/parameters/IDParam'
       responses:
-        '200': { description: Профиль автора }
+        '200': { description: Профиль автора с счётчиками подписок }
+  /api/v1/authors/{id}/publications:
+    get:
+      summary: Опубликованные заметки автора
+      parameters:
+        - $ref: '#/components/parameters/IDParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/SearchParam'
+      responses:
+        '200': { description: Список публикаций автора }
+  /api/v1/categories:
+    get:
+      summary: Список категорий с группировкой по первой букве
+      parameters:
+        - $ref: '#/components/parameters/SearchParam'
+      responses:
+        '200': { description: Группы категорий }
+  /api/v1/publications:
+    get:
+      summary: Общая лента публикаций (пагинация, поиск, фильтр по категории)
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/SearchParam'
+        - name: category_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: category
+          in: query
+          schema: { type: string }
+      responses:
+        '200': { description: Лента публикаций }
+    post:
+      summary: Создать публикацию или черновик
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, maxLength: 200 }
+                content: { type: object, description: TipTap JSON document }
+                is_draft: { type: boolean }
+                categories: { type: array, maxItems: 4, items: { type: string, maxLength: 40 } }
+                media_ids: { type: array, items: { type: string, format: uuid } }
+      responses:
+        '201': { description: Публикация создана }
+  /api/v1/publications/following:
+    get:
+      summary: Лента публикаций подписок
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/SearchParam'
+      responses:
+        '200': { description: Лента подписок }
+  /api/v1/publications/my:
+    get:
+      summary: Мои опубликованные заметки
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/SearchParam'
+      responses:
+        '200': { description: Мои публикации }
+  /api/v1/publications/drafts:
+    get:
+      summary: Мои черновики
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/SearchParam'
+      responses:
+        '200': { description: Черновики }
+  /api/v1/publications/favorites:
+    get:
+      summary: Избранные публикации
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/SearchParam'
+      responses:
+        '200': { description: Избранное }
+  /api/v1/publications/{id}:
+    get:
+      summary: Получить публикацию по ID (черновик доступен только владельцу и админу)
+      parameters:
+        - $ref: '#/components/parameters/IDParam'
+      responses:
+        '200': { description: Публикация }
+    patch:
+      summary: Обновить публикацию или автосохранить черновик
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/IDParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, maxLength: 200 }
+                content: { type: object }
+                is_draft: { type: boolean }
+                categories: { type: array, maxItems: 4, items: { type: string } }
+                media_ids: { type: array, items: { type: string, format: uuid } }
+                is_autosave: { type: boolean }
+      responses:
+        '200': { description: Публикация обновлена }
+    delete:
+      summary: Удалить публикацию (владелец или админ)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/IDParam'
+      responses:
+        '200': { description: Публикация удалена }
+  /api/v1/publications/{id}/favorite:
+    post:
+      summary: Добавить публикацию в избранное
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/IDParam'
+      responses:
+        '200': { description: Добавлено в избранное }
+    delete:
+      summary: Убрать публикацию из избранного
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/IDParam'
+      responses:
+        '200': { description: Удалено из избранного }
+  /api/v1/subscriptions:
+    get:
+      summary: Список моих подписок
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200': { description: Подписки }
+  /api/v1/subscriptions/{target_id}:
+    post:
+      summary: Подписаться на автора
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: target_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Подписка оформлена }
+    delete:
+      summary: Отписаться от автора
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: target_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Подписка отменена }
+  /api/v1/subscribers:
+    get:
+      summary: Список моих подписчиков
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200': { description: Подписчики }
   /api/v1/admin/users:
     get:
       summary: Список всех пользователей (только Админ)

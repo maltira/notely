@@ -9,16 +9,25 @@ import (
 	"github.com/google/uuid"
 	"github.com/maltira/notely/pkg/apperr"
 	identityv1 "github.com/maltira/notely/proto/gen/go/identity/v1"
+	subscriptionv1 "github.com/maltira/notely/proto/gen/go/subscription/v1"
 	"github.com/maltira/notely/services/api-gateway/internal/middleware"
 )
 
+type AuthorWithStatsDTO struct {
+	UserDTO
+	FollowersCount int64 `json:"followers_count,omitempty"`
+	FollowingCount int64 `json:"following_count,omitempty"`
+	IsSubscribed   bool  `json:"is_subscribed"`
+}
+
 type UsersHandler struct {
 	identity identityv1.IdentityServiceClient
+	subs     subscriptionv1.SubscriptionServiceClient
 	timeout  time.Duration
 }
 
-func NewUsersHandler(identity identityv1.IdentityServiceClient, timeout time.Duration) *UsersHandler {
-	return &UsersHandler{identity: identity, timeout: timeout}
+func NewUsersHandler(identity identityv1.IdentityServiceClient, subs subscriptionv1.SubscriptionServiceClient, timeout time.Duration) *UsersHandler {
+	return &UsersHandler{identity: identity, subs: subs, timeout: timeout}
 }
 
 func (h *UsersHandler) ListAuthors(c *gin.Context) {
@@ -37,12 +46,30 @@ func (h *UsersHandler) ListAuthors(c *gin.Context) {
 		return
 	}
 
-	users := make([]UserDTO, 0, len(resp.GetUsers()))
+	var subMap map[string]bool
+	viewerID := c.GetString(middleware.CtxUserID)
+	if viewerID != "" && h.subs != nil && len(resp.GetUsers()) > 0 {
+		ids := make([]string, 0, len(resp.GetUsers()))
+		for _, u := range resp.GetUsers() {
+			ids = append(ids, u.GetId())
+		}
+		if sResp, err := h.subs.CheckBatchSubscribed(ctx, &subscriptionv1.CheckBatchSubscribedRequest{
+			UserId:    viewerID,
+			TargetIds: ids,
+		}); err == nil {
+			subMap = sResp.GetSubscribed()
+		}
+	}
+
+	authors := make([]AuthorWithStatsDTO, 0, len(resp.GetUsers()))
 	for _, u := range resp.GetUsers() {
-		users = append(users, mapUser(u, false))
+		authors = append(authors, AuthorWithStatsDTO{
+			UserDTO:      mapUser(u, false),
+			IsSubscribed: subMap[u.GetId()],
+		})
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"authors":    users,
+		"authors":    authors,
 		"pagination": mapPagination(resp.GetPagination()),
 	})
 }
@@ -65,7 +92,23 @@ func (h *UsersHandler) GetAuthorByID(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"author": mapUser(resp.GetUser(), false)})
+
+	author := AuthorWithStatsDTO{UserDTO: mapUser(resp.GetUser(), false)}
+	if h.subs != nil {
+		if st, err := h.subs.GetStats(ctx, &subscriptionv1.GetStatsRequest{UserId: id}); err == nil {
+			author.FollowersCount = st.GetFollowersCount()
+			author.FollowingCount = st.GetFollowingCount()
+		}
+		if viewerID := c.GetString(middleware.CtxUserID); viewerID != "" && viewerID != id {
+			if subResp, err := h.subs.CheckBatchSubscribed(ctx, &subscriptionv1.CheckBatchSubscribedRequest{
+				UserId:    viewerID,
+				TargetIds: []string{id},
+			}); err == nil {
+				author.IsSubscribed = subResp.GetSubscribed()[id]
+			}
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"author": author})
 }
 
 func (h *UsersHandler) AdminListUsers(c *gin.Context) {

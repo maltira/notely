@@ -13,6 +13,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	identityv1 "github.com/maltira/notely/proto/gen/go/identity/v1"
+	publicationv1 "github.com/maltira/notely/proto/gen/go/publication/v1"
+	subscriptionv1 "github.com/maltira/notely/proto/gen/go/subscription/v1"
 	"github.com/maltira/notely/services/api-gateway/internal/middleware"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -113,7 +115,7 @@ func TestAdminSelfProtectionAndBlockValidation(t *testing.T) {
 	adminID := uuid.NewString()
 	otherID := uuid.NewString()
 
-	h := NewUsersHandler(&fakeIdentityClient{}, time.Second)
+	h := NewUsersHandler(&fakeIdentityClient{}, nil, time.Second)
 	r := gin.New()
 	r.Use(middleware.RequestID(), func(c *gin.Context) {
 		c.Set(middleware.CtxUserID, adminID)
@@ -234,5 +236,98 @@ func TestSettingsUUIDAndTwoFactorHandlers(t *testing.T) {
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/settings/2fa/disable", bytes.NewBufferString(`{"password":"Password#1","code":"123456"}`)))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Двухфакторная аутентификация отключена") {
 		t.Fatalf("DisableTwoFactor step 2 unexpected: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+type fakePubClient struct {
+	publicationv1.PublicationServiceClient
+	lastCreate *publicationv1.CreatePublicationRequest
+}
+
+func (f *fakePubClient) CreatePublication(_ context.Context, req *publicationv1.CreatePublicationRequest, _ ...grpc.CallOption) (*publicationv1.CreatePublicationResponse, error) {
+	f.lastCreate = req
+	return &publicationv1.CreatePublicationResponse{
+		Publication: &publicationv1.Publication{
+			Id:          uuid.NewString(),
+			UserId:      req.GetUserId(),
+			Title:       req.GetTitle(),
+			ContentJson: req.GetContentJson(),
+		},
+	}, nil
+}
+
+func (f *fakePubClient) CheckFavoritesBatch(_ context.Context, _ *publicationv1.CheckFavoritesBatchRequest, _ ...grpc.CallOption) (*publicationv1.CheckFavoritesBatchResponse, error) {
+	return &publicationv1.CheckFavoritesBatchResponse{Favorites: map[string]bool{}}, nil
+}
+
+type fakeSubClient struct {
+	subscriptionv1.SubscriptionServiceClient
+	subscribed bool
+}
+
+func (f *fakeSubClient) Subscribe(_ context.Context, _ *subscriptionv1.SubscribeRequest, _ ...grpc.CallOption) (*subscriptionv1.SubscribeResponse, error) {
+	f.subscribed = true
+	return &subscriptionv1.SubscribeResponse{}, nil
+}
+
+type fakeIDInternal struct {
+	identityv1.IdentityInternalServiceClient
+	access *identityv1.CheckUserAccessResponse
+}
+
+func (f *fakeIDInternal) CheckUserAccess(_ context.Context, _ *identityv1.CheckUserAccessRequest, _ ...grpc.CallOption) (*identityv1.CheckUserAccessResponse, error) {
+	return f.access, nil
+}
+
+func TestPublicationsAndSubscriptionsGatewayHandlers(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	userID := uuid.NewString()
+	targetID := uuid.NewString()
+
+	pubCli := &fakePubClient{}
+	pubH := NewPublicationsHandler(pubCli, nil, nil, time.Second)
+
+	subCli := &fakeSubClient{}
+	subHMissing := NewSubscriptionsHandler(subCli, &fakeIDInternal{access: &identityv1.CheckUserAccessResponse{Exists: false}}, time.Second)
+	subHValid := NewSubscriptionsHandler(subCli, &fakeIDInternal{access: &identityv1.CheckUserAccessResponse{Exists: true}}, time.Second)
+
+	r := gin.New()
+	r.Use(middleware.RequestID(), func(c *gin.Context) {
+		c.Set(middleware.CtxUserID, userID)
+		c.Next()
+	})
+	r.POST("/publications", pubH.CreatePublication)
+	r.POST("/subscriptions/missing/:target_id", subHMissing.Subscribe)
+	r.POST("/subscriptions/:target_id", subHValid.Subscribe)
+
+	// 1. CreatePublication всегда берёт user_id из JWT-контекста
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/publications", bytes.NewBufferString(`{"title":"Привет","content":{"type":"doc","content":[]},"categories":["Go"]}`)))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("CreatePublication = %d, want 201 (%s)", rec.Code, rec.Body.String())
+	}
+	if pubCli.lastCreate.GetUserId() != userID {
+		t.Fatalf("CreatePublication user_id = %q, want %q", pubCli.lastCreate.GetUserId(), userID)
+	}
+
+	// 2. Самоподписка -> 400
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/subscriptions/"+userID, nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("self-subscribe = %d, want 400", rec.Code)
+	}
+
+	// 3. Подписка на несуществующего пользователя -> 404
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/subscriptions/missing/"+targetID, nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("subscribe missing target = %d, want 404", rec.Code)
+	}
+
+	// 4. Подписка на существующего пользователя -> 200
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/subscriptions/"+targetID, nil))
+	if rec.Code != http.StatusOK || !subCli.subscribed {
+		t.Fatalf("valid subscribe = %d subscribed=%v", rec.Code, subCli.subscribed)
 	}
 }

@@ -20,6 +20,8 @@ import (
 	pkgjwt "github.com/maltira/notely/pkg/jwt"
 	"github.com/maltira/notely/pkg/logger"
 	identityv1 "github.com/maltira/notely/proto/gen/go/identity/v1"
+	publicationv1 "github.com/maltira/notely/proto/gen/go/publication/v1"
+	subscriptionv1 "github.com/maltira/notely/proto/gen/go/subscription/v1"
 	"github.com/maltira/notely/services/api-gateway/internal/cache"
 	"github.com/maltira/notely/services/api-gateway/internal/config"
 	"github.com/maltira/notely/services/api-gateway/internal/handler"
@@ -91,6 +93,31 @@ func run() error {
 	identityInternalClient := identityv1.NewIdentityInternalServiceClient(identityConn)
 	identityHealthClient := healthpb.NewHealthClient(identityConn)
 
+	pubConn, err := grpc.NewClient(
+		cfg.PublicationAddr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithUnaryInterceptor(grpcutil.UnaryClientInterceptor()),
+	)
+	if err != nil {
+		return fmt.Errorf("init publication grpc client: %w", err)
+	}
+	defer func() { _ = pubConn.Close() }()
+	pubClient := publicationv1.NewPublicationServiceClient(pubConn)
+	pubHealthClient := healthpb.NewHealthClient(pubConn)
+
+	subConn, err := grpc.NewClient(
+		cfg.SubscriptionAddr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithUnaryInterceptor(grpcutil.UnaryClientInterceptor()),
+	)
+	if err != nil {
+		return fmt.Errorf("init subscription grpc client: %w", err)
+	}
+	defer func() { _ = subConn.Close() }()
+	subClient := subscriptionv1.NewSubscriptionServiceClient(subConn)
+	subInternalClient := subscriptionv1.NewSubscriptionInternalServiceClient(subConn)
+	subHealthClient := healthpb.NewHealthClient(subConn)
+
 	jwtMgr, err := pkgjwt.NewManager(cfg.JWTSecret, 15*time.Minute)
 	if err != nil {
 		return fmt.Errorf("init jwt manager: %w", err)
@@ -134,16 +161,9 @@ func run() error {
 		return nil
 	})
 	checker.Add("redis", rdsCache.Ping)
-	checker.Add("identity-service", func(c context.Context) error {
-		resp, err := identityHealthClient.Check(c, &healthpb.HealthCheckRequest{})
-		if err != nil {
-			return err
-		}
-		if resp.GetStatus() != healthpb.HealthCheckResponse_SERVING {
-			return fmt.Errorf("status=%s", resp.GetStatus())
-		}
-		return nil
-	})
+	checker.Add("identity-service", grpcHealthCheck(identityHealthClient))
+	checker.Add("publication-service", grpcHealthCheck(pubHealthClient))
+	checker.Add("subscription-service", grpcHealthCheck(subHealthClient))
 	router.GET("/healthz", gin.WrapF(checker.HealthzHandler()))
 	router.GET("/readyz", gin.WrapF(checker.ReadyzHandler()))
 	if strings.EqualFold(cfg.Env, "development") || strings.EqualFold(cfg.Env, "dev") {
@@ -152,7 +172,9 @@ func run() error {
 
 	authH := handler.NewAuthHandler(identityClient, cfg.GRPCTimeout, cfg.Env)
 	settingsH := handler.NewSettingsHandler(identityClient, cfg.GRPCTimeout, cfg.Env)
-	usersH := handler.NewUsersHandler(identityClient, cfg.GRPCTimeout)
+	usersH := handler.NewUsersHandler(identityClient, subClient, cfg.GRPCTimeout)
+	pubsH := handler.NewPublicationsHandler(pubClient, subInternalClient, identityInternalClient, cfg.GRPCTimeout)
+	subsH := handler.NewSubscriptionsHandler(subClient, identityInternalClient, cfg.GRPCTimeout)
 
 	optAuthMW := middleware.OptionalAuth(jwtMgr)
 	authMW := middleware.AuthRequired(jwtMgr)
@@ -195,6 +217,33 @@ func run() error {
 
 		v1.GET("/authors", usersH.ListAuthors)
 		v1.GET("/authors/:id", usersH.GetAuthorByID)
+		v1.GET("/authors/:id/publications", pubsH.ListAuthorPublications)
+
+		v1.GET("/categories", pubsH.ListCategories)
+
+		pubs := v1.Group("/publications")
+		{
+			pubs.GET("", pubsH.ListPublications)
+			pubs.GET("/following", authMW, activeMW, pubsH.GetFollowingFeed)
+			pubs.GET("/my", authMW, activeMW, pubsH.ListMyPublications)
+			pubs.GET("/drafts", authMW, activeMW, pubsH.ListMyDrafts)
+			pubs.GET("/favorites", authMW, activeMW, pubsH.ListFavorites)
+			pubs.GET("/:id", pubsH.GetPublication)
+
+			pubs.POST("", authMW, activeMW, writeRateMW, pubsH.CreatePublication)
+			pubs.PATCH("/:id", authMW, activeMW, writeRateMW, pubsH.UpdatePublication)
+			pubs.DELETE("/:id", authMW, activeMW, writeRateMW, pubsH.DeletePublication)
+			pubs.POST("/:id/favorite", authMW, activeMW, writeRateMW, pubsH.AddFavorite)
+			pubs.DELETE("/:id/favorite", authMW, activeMW, writeRateMW, pubsH.RemoveFavorite)
+		}
+
+		subs := v1.Group("/subscriptions", authMW, activeMW)
+		{
+			subs.GET("", subsH.ListMySubscriptions)
+			subs.POST("/:target_id", writeRateMW, subsH.Subscribe)
+			subs.DELETE("/:target_id", writeRateMW, subsH.Unsubscribe)
+		}
+		v1.GET("/subscribers", authMW, activeMW, subsH.ListMySubscribers)
 
 		admin := v1.Group("/admin", authMW, activeMW, middleware.AdminOnly())
 		{
@@ -231,6 +280,19 @@ func run() error {
 		return srv.Shutdown(shutdownCtx)
 	case err := <-errCh:
 		return err
+	}
+}
+
+func grpcHealthCheck(client healthpb.HealthClient) func(context.Context) error {
+	return func(c context.Context) error {
+		resp, err := client.Check(c, &healthpb.HealthCheckRequest{})
+		if err != nil {
+			return err
+		}
+		if resp.GetStatus() != healthpb.HealthCheckResponse_SERVING {
+			return fmt.Errorf("status=%s", resp.GetStatus())
+		}
+		return nil
 	}
 }
 
