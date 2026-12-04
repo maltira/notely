@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/maltira/notely/pkg/apperr"
@@ -68,7 +69,8 @@ type CreateInput struct {
 }
 
 func (s *PublicationService) CreatePublication(ctx context.Context, in CreateInput) (*domain.Publication, error) {
-	if err := validateUUID(in.UserID, "user_id"); err != nil {
+	userID, err := parseUUID(in.UserID, "user_id")
+	if err != nil {
 		return nil, err
 	}
 	title := strings.TrimSpace(in.Title)
@@ -79,9 +81,6 @@ func (s *PublicationService) CreatePublication(ctx context.Context, in CreateInp
 	if err != nil {
 		return nil, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректный формат содержимого публикации")
 	}
-	if !in.IsDraft && plainText == "" && len(in.MediaIDs) == 0 {
-		return nil, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Публикация не может быть пустой")
-	}
 
 	cats, err := normalizeCategories(in.Categories)
 	if err != nil {
@@ -91,9 +90,12 @@ func (s *PublicationService) CreatePublication(ctx context.Context, in CreateInp
 	if err != nil {
 		return nil, err
 	}
+	if !in.IsDraft && plainText == "" && len(mediaIDs) == 0 {
+		return nil, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Публикация не может быть пустой")
+	}
 
 	created, err := s.repo.CreatePublication(ctx, &domain.Publication{
-		UserID:      in.UserID,
+		UserID:      userID,
 		Title:       title,
 		ContentJSON: contentJSON,
 		PlainText:   plainText,
@@ -126,20 +128,18 @@ type UpdateInput struct {
 }
 
 func (s *PublicationService) UpdatePublication(ctx context.Context, in UpdateInput) (*domain.Publication, []string, error) {
-	if err := validateUUID(in.ID, "id"); err != nil {
+	id, err := parseUUID(in.ID, "id")
+	if err != nil {
 		return nil, nil, err
 	}
-	if err := validateUUID(in.ActorID, "actor_id"); err != nil {
+	actorID, err := parseUUID(in.ActorID, "actor_id")
+	if err != nil {
 		return nil, nil, err
 	}
 
 	var patch domain.UpdatePatch
 	if in.Title != nil {
 		t := strings.TrimSpace(*in.Title)
-		allowEmpty := in.IsAutosave || (in.IsDraft != nil && *in.IsDraft)
-		if err := validateTitle(t, allowEmpty); err != nil {
-			return nil, nil, err
-		}
 		patch.Title = &t
 	}
 	if in.HasContent {
@@ -150,7 +150,7 @@ func (s *PublicationService) UpdatePublication(ctx context.Context, in UpdateInp
 		patch.ContentJSON = contentJSON
 		patch.PlainText = &plainText
 	}
-	// автосохранение не может случайно опубликовать черновик
+	// автосохранение не может случайно опубликовать черновик или изменить статус публикации
 	if in.IsDraft != nil && !in.IsAutosave {
 		patch.IsDraft = in.IsDraft
 	}
@@ -171,7 +171,21 @@ func (s *PublicationService) UpdatePublication(ctx context.Context, in UpdateInp
 		patch.MediaIDs = mediaIDs
 	}
 
-	res, err := s.repo.UpdatePublication(ctx, in.ID, in.ActorID, in.IsAdmin, patch)
+	// проверяем бизнес-инварианты на итоговом состоянии под строчной блокировкой FOR UPDATE
+	patch.Validate = func(wasDraft bool, next domain.Publication) error {
+		if !wasDraft && next.IsDraft {
+			return apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Опубликованную публикацию нельзя вернуть в черновик")
+		}
+		if err := validateTitle(next.Title, next.IsDraft); err != nil {
+			return err
+		}
+		if !next.IsDraft && next.PlainText == "" && len(next.MediaIDs) == 0 {
+			return apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Публикация не может быть пустой")
+		}
+		return nil
+	}
+
+	res, err := s.repo.UpdatePublication(ctx, id, actorID, in.IsAdmin, patch)
 	if err != nil {
 		return nil, nil, mapRepoErr(err)
 	}
@@ -183,13 +197,15 @@ func (s *PublicationService) UpdatePublication(ctx context.Context, in UpdateInp
 }
 
 func (s *PublicationService) DeletePublication(ctx context.Context, id, actorID string, isAdmin bool) error {
-	if err := validateUUID(id, "id"); err != nil {
+	pubID, err := parseUUID(id, "id")
+	if err != nil {
 		return err
 	}
-	if err := validateUUID(actorID, "actor_id"); err != nil {
+	actor, err := parseUUID(actorID, "actor_id")
+	if err != nil {
 		return err
 	}
-	deleted, err := s.repo.DeletePublication(ctx, id, actorID, isAdmin)
+	deleted, err := s.repo.DeletePublication(ctx, pubID, actor, isAdmin)
 	if err != nil {
 		return mapRepoErr(err)
 	}
@@ -198,15 +214,23 @@ func (s *PublicationService) DeletePublication(ctx context.Context, id, actorID 
 }
 
 func (s *PublicationService) GetPublication(ctx context.Context, id string, viewerID *string, isAdmin bool) (*domain.Publication, error) {
-	if err := validateUUID(id, "id"); err != nil {
+	pubID, err := parseUUID(id, "id")
+	if err != nil {
 		return nil, err
 	}
-	pub, err := s.repo.GetPublicationByID(ctx, id)
+	var canonicalViewer string
+	if viewerID != nil && *viewerID != "" {
+		if u, err := uuid.Parse(*viewerID); err == nil {
+			canonicalViewer = u.String()
+		}
+	}
+
+	pub, err := s.repo.GetPublicationByID(ctx, pubID)
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
 	if pub.IsDraft {
-		isOwner := viewerID != nil && *viewerID == pub.UserID
+		isOwner := canonicalViewer != "" && canonicalViewer == pub.UserID
 		if !isOwner && !isAdmin {
 			return nil, apperr.NotFound(apperr.ReasonNotFound, "Публикация не найдена")
 		}
@@ -217,9 +241,11 @@ func (s *PublicationService) GetPublication(ctx context.Context, id string, view
 func (s *PublicationService) ListPublications(ctx context.Context, f domain.ListFilter) ([]domain.Publication, int64, error) {
 	f.Page, f.Limit = normalizePagination(f.Page, f.Limit)
 	if f.CategoryID != "" {
-		if err := validateUUID(f.CategoryID, "category_id"); err != nil {
+		catID, err := parseUUID(f.CategoryID, "category_id")
+		if err != nil {
 			return nil, 0, err
 		}
+		f.CategoryID = catID
 	}
 	pubs, total, err := s.repo.ListPublications(ctx, f)
 	if err != nil {
@@ -230,10 +256,15 @@ func (s *PublicationService) ListPublications(ctx context.Context, f domain.List
 
 func (s *PublicationService) ListPublicationsByAuthors(ctx context.Context, authorIDs []string, page, limit int, search string) ([]domain.Publication, int64, error) {
 	page, limit = normalizePagination(page, limit)
+	seen := make(map[string]struct{}, len(authorIDs))
 	valid := make([]string, 0, len(authorIDs))
-	for _, id := range authorIDs {
-		if _, err := uuid.Parse(id); err == nil {
-			valid = append(valid, id)
+	for _, rawID := range authorIDs {
+		if u, err := uuid.Parse(rawID); err == nil {
+			canonical := u.String()
+			if _, dup := seen[canonical]; !dup {
+				seen[canonical] = struct{}{}
+				valid = append(valid, canonical)
+			}
 		}
 	}
 	if len(valid) == 0 {
@@ -247,11 +278,12 @@ func (s *PublicationService) ListPublicationsByAuthors(ctx context.Context, auth
 }
 
 func (s *PublicationService) ListPublicationsByUser(ctx context.Context, userID string, isDraft bool, page, limit int, search string) ([]domain.Publication, int64, error) {
-	if err := validateUUID(userID, "user_id"); err != nil {
+	uid, err := parseUUID(userID, "user_id")
+	if err != nil {
 		return nil, 0, err
 	}
 	page, limit = normalizePagination(page, limit)
-	pubs, total, err := s.repo.ListPublicationsByUser(ctx, userID, isDraft, page, limit, search)
+	pubs, total, err := s.repo.ListPublicationsByUser(ctx, uid, isDraft, page, limit, search)
 	if err != nil {
 		return nil, 0, apperr.Internal("Не удалось получить публикации пользователя", err)
 	}
@@ -267,31 +299,34 @@ func (s *PublicationService) ListCategories(ctx context.Context, search string) 
 }
 
 func (s *PublicationService) SetFavorite(ctx context.Context, userID, pubID string, isFavorite bool) (bool, int64, error) {
-	if err := validateUUID(userID, "user_id"); err != nil {
+	uid, err := parseUUID(userID, "user_id")
+	if err != nil {
 		return false, 0, err
 	}
-	if err := validateUUID(pubID, "publication_id"); err != nil {
+	pid, err := parseUUID(pubID, "publication_id")
+	if err != nil {
 		return false, 0, err
 	}
-	res, err := s.repo.SetFavorite(ctx, userID, pubID, isFavorite)
+	res, err := s.repo.SetFavorite(ctx, uid, pid, isFavorite)
 	if err != nil {
 		return false, 0, mapRepoErr(err)
 	}
 
-	if res.Changed && res.IsFavorite && res.AuthorID != userID && s.publisher != nil {
+	// TODO(tech-debt): перенести публикацию событий Kafka на transactional outbox
+	if res.Changed && res.IsFavorite && res.AuthorID != uid && s.publisher != nil {
 		env := kafka.NewEnvelope(
 			kafka.TopicPublicationFavorited,
 			logger.RequestIDFromContext(ctx),
 			kafka.PublicationFavoritedPayload{
-				PublicationID: pubID,
+				PublicationID: pid,
 				AuthorID:      res.AuthorID,
-				ActorID:       userID,
+				ActorID:       uid,
 				Title:         res.Title,
 			},
 		)
 		if err := s.publisher.Publish(ctx, kafka.TopicPublicationFavorited, res.AuthorID, env); err != nil {
 			logger.FromContext(ctx, s.log).Error("failed to publish publication.favorited event",
-				slog.String("publication_id", pubID),
+				slog.String("publication_id", pid),
 				slog.String("error", err.Error()),
 			)
 		}
@@ -300,16 +335,22 @@ func (s *PublicationService) SetFavorite(ctx context.Context, userID, pubID stri
 }
 
 func (s *PublicationService) CheckFavoritesBatch(ctx context.Context, userID string, pubIDs []string) (map[string]bool, error) {
-	if err := validateUUID(userID, "user_id"); err != nil {
+	uid, err := parseUUID(userID, "user_id")
+	if err != nil {
 		return nil, err
 	}
+	seen := make(map[string]struct{}, len(pubIDs))
 	valid := make([]string, 0, len(pubIDs))
-	for _, id := range pubIDs {
-		if _, err := uuid.Parse(id); err == nil {
-			valid = append(valid, id)
+	for _, rawID := range pubIDs {
+		if u, err := uuid.Parse(rawID); err == nil {
+			canonical := u.String()
+			if _, dup := seen[canonical]; !dup {
+				seen[canonical] = struct{}{}
+				valid = append(valid, canonical)
+			}
 		}
 	}
-	res, err := s.repo.CheckFavoritesBatch(ctx, userID, valid)
+	res, err := s.repo.CheckFavoritesBatch(ctx, uid, valid)
 	if err != nil {
 		return nil, apperr.Internal("Не удалось проверить избранное", err)
 	}
@@ -317,11 +358,12 @@ func (s *PublicationService) CheckFavoritesBatch(ctx context.Context, userID str
 }
 
 func (s *PublicationService) ListFavorites(ctx context.Context, userID string, page, limit int, search string) ([]domain.Publication, int64, error) {
-	if err := validateUUID(userID, "user_id"); err != nil {
+	uid, err := parseUUID(userID, "user_id")
+	if err != nil {
 		return nil, 0, err
 	}
 	page, limit = normalizePagination(page, limit)
-	pubs, total, err := s.repo.ListFavorites(ctx, userID, page, limit, search)
+	pubs, total, err := s.repo.ListFavorites(ctx, uid, page, limit, search)
 	if err != nil {
 		return nil, 0, apperr.Internal("Не удалось получить избранные публикации", err)
 	}
@@ -329,17 +371,16 @@ func (s *PublicationService) ListFavorites(ctx context.Context, userID string, p
 }
 
 func (s *PublicationService) HandleUserDeleted(ctx context.Context, userID string) error {
-	if _, err := uuid.Parse(userID); err != nil {
+	u, err := uuid.Parse(userID)
+	if err != nil {
 		return nil
 	}
-	deleted, err := s.repo.DeleteByUserID(ctx, userID)
+	deleted, err := s.repo.DeleteByUserID(ctx, u.String())
 	if err != nil {
 		return err
 	}
 	for i := range deleted {
-		if len(deleted[i].MediaIDs) > 0 {
-			s.publishDeleted(ctx, &deleted[i])
-		}
+		s.publishDeleted(ctx, &deleted[i])
 	}
 	return nil
 }
@@ -348,6 +389,7 @@ func (s *PublicationService) publishPublished(ctx context.Context, pub *domain.P
 	if s.publisher == nil {
 		return
 	}
+	// TODO(tech-debt): перенести публикацию событий Kafka на transactional outbox
 	env := kafka.NewEnvelope(
 		kafka.TopicPublicationPublished,
 		logger.RequestIDFromContext(ctx),
@@ -369,6 +411,7 @@ func (s *PublicationService) publishDeleted(ctx context.Context, del *repository
 	if s.publisher == nil {
 		return
 	}
+	// TODO(tech-debt): перенести публикацию событий Kafka на transactional outbox
 	env := kafka.NewEnvelope(
 		kafka.TopicPublicationDeleted,
 		logger.RequestIDFromContext(ctx),
@@ -402,7 +445,9 @@ func groupCategoriesByLetter(cats []domain.Category) []domain.CategoryGroup {
 	for l := range byLetter {
 		letters = append(letters, l)
 	}
-	sort.Strings(letters)
+	sort.Slice(letters, func(i, j int) bool {
+		return letterLess(letters[i], letters[j])
+	})
 	groups := make([]domain.CategoryGroup, 0, len(letters))
 	for _, l := range letters {
 		groups = append(groups, domain.CategoryGroup{
@@ -413,11 +458,40 @@ func groupCategoriesByLetter(cats []domain.Category) []domain.CategoryGroup {
 	return groups
 }
 
-func validateUUID(val, field string) error {
-	if _, err := uuid.Parse(val); err != nil {
-		return apperr.InvalidArgument(apperr.ReasonInvalidArgument, fmt.Sprintf("Некорректный UUID в поле %s", field))
+// letterLess упорядочивает буквы алфавита с учётом русской «Ё» после «Е» и помещает «#» в конец.
+func letterLess(a, b string) bool {
+	if a == b {
+		return false
 	}
-	return nil
+	if a == "#" {
+		return false
+	}
+	if b == "#" {
+		return true
+	}
+	ra, _ := utf8.DecodeRuneInString(a)
+	rb, _ := utf8.DecodeRuneInString(b)
+	pa, sa := letterSortKey(ra)
+	pb, sb := letterSortKey(rb)
+	if pa != pb {
+		return pa < pb
+	}
+	return sa < sb
+}
+
+func letterSortKey(r rune) (rune, int) {
+	if r == 'Ё' {
+		return 'Е', 1
+	}
+	return r, 0
+}
+
+func parseUUID(val, field string) (string, error) {
+	u, err := uuid.Parse(val)
+	if err != nil {
+		return "", apperr.InvalidArgument(apperr.ReasonInvalidArgument, fmt.Sprintf("Некорректный UUID в поле %s", field))
+	}
+	return u.String(), nil
 }
 
 func validateTitle(title string, allowEmpty bool) error {
@@ -450,7 +524,7 @@ func normalizeCategories(raw []string) ([]string, error) {
 		out = append(out, name)
 	}
 	if len(out) > maxCategoriesPerPub {
-		return nil, apperr.InvalidArgument(apperr.ReasonInvalidArgument, fmt.Sprintf("Можно указать не более %d категорий", maxCategoriesPerPub))
+		return nil, apperr.InvalidArgument(apperr.ReasonTooManyCategories, fmt.Sprintf("Можно указать не более %d категорий", maxCategoriesPerPub))
 	}
 	return out, nil
 }
@@ -466,14 +540,15 @@ func normalizeMediaIDs(raw []string) ([]string, error) {
 		if id == "" {
 			continue
 		}
-		if err := validateUUID(id, "media_ids"); err != nil {
+		canonical, err := parseUUID(id, "media_ids")
+		if err != nil {
 			return nil, err
 		}
-		if _, dup := seen[id]; dup {
+		if _, dup := seen[canonical]; dup {
 			continue
 		}
-		seen[id] = struct{}{}
-		out = append(out, id)
+		seen[canonical] = struct{}{}
+		out = append(out, canonical)
 	}
 	return out, nil
 }
@@ -489,6 +564,10 @@ func normalizePagination(page, limit int) (int, int) {
 }
 
 func mapRepoErr(err error) error {
+	var appErr *apperr.Error
+	if errors.As(err, &appErr) {
+		return appErr
+	}
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		return apperr.NotFound(apperr.ReasonNotFound, "Публикация не найдена")

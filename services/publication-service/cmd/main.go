@@ -66,8 +66,10 @@ func run() error {
 	}
 
 	log := logger.New(cfg.Env, "publication-service")
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	ctx, cancel := context.WithCancel(sigCtx)
+	defer cancel()
 
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -104,7 +106,9 @@ func run() error {
 	repo := repository.NewPostgresRepo(pool)
 	svc := service.NewPublicationService(repo, producer, log)
 
+	consumerDone := make(chan struct{})
 	go func() {
+		defer close(consumerDone)
 		if err := consumer.Run(ctx, kafkatransport.NewUserDeletedHandler(svc, log)); err != nil {
 			log.Error("kafka consumer stopped with error", slog.String("error", err.Error()))
 		}
@@ -118,6 +122,8 @@ func run() error {
 
 	lis, err := net.Listen("tcp", ":"+cfg.Port)
 	if err != nil {
+		cancel()
+		<-consumerDone
 		return fmt.Errorf("listen port %s: %w", cfg.Port, err)
 	}
 
@@ -127,24 +133,33 @@ func run() error {
 		errCh <- grpcServer.Serve(lis)
 	}()
 
+	var serveErr error
 	select {
 	case <-ctx.Done():
 		log.Info("shutting down publication-service")
-		healthSrv.shuttingDown.Store(true)
-		stopped := make(chan struct{})
-		go func() {
-			grpcServer.GracefulStop()
-			close(stopped)
-		}()
-		select {
-		case <-stopped:
-		case <-time.After(10 * time.Second):
-			grpcServer.Stop()
-		}
-		return nil
-	case err := <-errCh:
-		return err
+	case serveErr = <-errCh:
+		cancel()
 	}
+
+	healthSrv.shuttingDown.Store(true)
+	stopped := make(chan struct{})
+	go func() {
+		grpcServer.GracefulStop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		grpcServer.Stop()
+	}
+
+	// дожидаемся остановки consumer-горутины перед закрытием consumer/producer/pool в defer
+	select {
+	case <-consumerDone:
+	case <-time.After(5 * time.Second):
+		log.Warn("timed out waiting for kafka consumer shutdown")
+	}
+	return serveErr
 }
 
 func runHealthcheck() error {

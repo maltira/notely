@@ -50,4 +50,5 @@ type UpdatePatch struct {
 	Categories        []string
 	ReplaceMedia      bool
 	MediaIDs          []string
+	Validate          func(wasDraft bool, next Publication) error
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -112,6 +113,9 @@ func (r *PostgresRepo) UpdatePublication(ctx context.Context, id, actorID string
 		return nil, fmt.Errorf("lock publication: %w", err)
 	}
 	if curUserID != actorID && !isAdmin {
+		if curDraft {
+			return nil, ErrNotFound
+		}
 		return nil, ErrForbidden
 	}
 
@@ -144,6 +148,21 @@ func (r *PostgresRepo) UpdatePublication(ctx context.Context, id, actorID string
 	}
 	if curMedia == nil {
 		curMedia = []string{}
+	}
+
+	if patch.Validate != nil {
+		candidate := domain.Publication{
+			ID:          id,
+			UserID:      curUserID,
+			Title:       curTitle,
+			ContentJSON: curContent,
+			PlainText:   curPlain,
+			IsDraft:     curDraft,
+			MediaIDs:    curMedia,
+		}
+		if err := patch.Validate(wasDraft, candidate); err != nil {
+			return nil, err
+		}
 	}
 
 	updated, err := scanPub(tx.QueryRow(ctx, `
@@ -201,13 +220,14 @@ func (r *PostgresRepo) DeletePublication(ctx context.Context, id, actorID string
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var authorID string
+	var isDraft bool
 	var mediaIDs []string
 	err = tx.QueryRow(ctx, `
-		SELECT user_id, media_ids
+		SELECT user_id, is_draft, media_ids
 		FROM publications
 		WHERE id = $1
 		FOR UPDATE`, id,
-	).Scan(&authorID, &mediaIDs)
+	).Scan(&authorID, &isDraft, &mediaIDs)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -215,6 +235,9 @@ func (r *PostgresRepo) DeletePublication(ctx context.Context, id, actorID string
 		return nil, fmt.Errorf("lock publication for delete: %w", err)
 	}
 	if authorID != actorID && !isAdmin {
+		if isDraft {
+			return nil, ErrNotFound
+		}
 		return nil, ErrForbidden
 	}
 
@@ -401,6 +424,9 @@ func (r *PostgresRepo) SetFavorite(ctx context.Context, userID, pubID string, is
 		return nil, fmt.Errorf("lock publication for favorite: %w", err)
 	}
 	if isDraft {
+		if authorID != userID {
+			return nil, ErrNotFound
+		}
 		return nil, ErrDraftFavorite
 	}
 
@@ -521,7 +547,7 @@ func (r *PostgresRepo) ListFavorites(ctx context.Context, userID string, page, l
 		FROM favorite_publications f
 		JOIN publications p ON p.id = f.publication_id
 		WHERE f.user_id = $1 AND p.is_draft = false%s
-		ORDER BY f.created_at DESC, p.id ASC
+		ORDER BY f.created_at DESC, f.publication_id ASC
 		LIMIT $%d OFFSET $%d`,
 		searchCond, limitIdx, offsetIdx,
 	)
@@ -558,17 +584,18 @@ func (r *PostgresRepo) DeleteByUserID(ctx context.Context, userID string) ([]Del
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx, `
+		WITH deleted_favs AS (
+			DELETE FROM favorite_publications
+			WHERE user_id = $1
+			RETURNING publication_id
+		)
 		UPDATE publications p
 		SET favorites_count = GREATEST(0, p.favorites_count - 1)
-		FROM favorite_publications f
-		WHERE f.publication_id = p.id AND f.user_id = $1`,
+		FROM deleted_favs d
+		WHERE p.id = d.publication_id`,
 		userID,
 	); err != nil {
-		return nil, fmt.Errorf("decrement favorites on user delete: %w", err)
-	}
-
-	if _, err := tx.Exec(ctx, `DELETE FROM favorite_publications WHERE user_id = $1`, userID); err != nil {
-		return nil, fmt.Errorf("delete user favorites: %w", err)
+		return nil, fmt.Errorf("delete user favorites and decrement counters: %w", err)
 	}
 
 	rows, err := tx.Query(ctx, `
@@ -607,29 +634,73 @@ func replacePubCategoriesTx(ctx context.Context, tx pgx.Tx, pubID string, names 
 		return []domain.PublicationCategory{}, nil
 	}
 
+	// сортируем вставляемые имена по name_lower и используем DO NOTHING, чтобы исключить row-lock deadlock
+	sortedNames := make([]string, len(names))
+	copy(sortedNames, names)
+	sort.Slice(sortedNames, func(i, j int) bool {
+		return strings.ToLower(sortedNames[i]) < strings.ToLower(sortedNames[j])
+	})
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO categories (name)
+		SELECT unnest($1::text[])
+		ON CONFLICT (name_lower) DO NOTHING`,
+		sortedNames,
+	); err != nil {
+		return nil, fmt.Errorf("insert categories: %w", err)
+	}
+
+	lowers := make([]string, len(names))
+	for i, name := range names {
+		lowers[i] = strings.ToLower(name)
+	}
+
+	rows, err := tx.Query(ctx, `
+		SELECT id, name, name_lower
+		FROM categories
+		WHERE name_lower = ANY($1::text[])`,
+		lowers,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("select categories: %w", err)
+	}
+	byLower := make(map[string]struct {
+		id   string
+		name string
+	}, len(names))
+	for rows.Next() {
+		var id, name, lower string
+		if err := rows.Scan(&id, &name, &lower); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan category: %w", err)
+		}
+		byLower[lower] = struct {
+			id   string
+			name string
+		}{id: id, name: name}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
 	out := make([]domain.PublicationCategory, 0, len(names))
 	for i, name := range names {
-		var catID, storedName string
-		err := tx.QueryRow(ctx, `
-			INSERT INTO categories (name)
-			VALUES ($1)
-			ON CONFLICT (name_lower) DO UPDATE SET name = categories.name
-			RETURNING id, name`, name,
-		).Scan(&catID, &storedName)
-		if err != nil {
-			return nil, fmt.Errorf("upsert category %q: %w", name, err)
+		cat, ok := byLower[strings.ToLower(name)]
+		if !ok {
+			return nil, fmt.Errorf("category %q not found after insert", name)
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO publication_categories (publication_id, category_id, display_order)
 			VALUES ($1, $2, $3)
 			ON CONFLICT (publication_id, category_id) DO NOTHING`,
-			pubID, catID, i,
+			pubID, cat.id, i,
 		); err != nil {
 			return nil, fmt.Errorf("link publication category: %w", err)
 		}
 		out = append(out, domain.PublicationCategory{
-			CategoryID:   catID,
-			Name:         storedName,
+			CategoryID:   cat.id,
+			Name:         cat.name,
 			DisplayOrder: int32(i),
 		})
 	}

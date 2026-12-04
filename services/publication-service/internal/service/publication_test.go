@@ -49,26 +49,24 @@ func (m *memPubRepo) UpdatePublication(_ context.Context, id, actorID string, is
 		return nil, repository.ErrNotFound
 	}
 	if p.UserID != actorID && !isAdmin {
+		if p.IsDraft {
+			return nil, repository.ErrNotFound
+		}
 		return nil, repository.ErrForbidden
 	}
 	wasDraft := p.IsDraft
+	next := *p
 	if patch.Title != nil {
-		p.Title = *patch.Title
+		next.Title = *patch.Title
 	}
 	if patch.ContentJSON != nil {
-		p.ContentJSON = patch.ContentJSON
+		next.ContentJSON = patch.ContentJSON
 	}
 	if patch.PlainText != nil {
-		p.PlainText = *patch.PlainText
+		next.PlainText = *patch.PlainText
 	}
 	if patch.IsDraft != nil {
-		p.IsDraft = *patch.IsDraft
-	}
-	if patch.ReplaceCategories {
-		p.Categories = nil
-		for i, c := range patch.Categories {
-			p.Categories = append(p.Categories, domain.PublicationCategory{CategoryID: uuid.NewString(), Name: c, DisplayOrder: int32(i)})
-		}
+		next.IsDraft = *patch.IsDraft
 	}
 	var detached []string
 	if patch.ReplaceMedia {
@@ -81,7 +79,19 @@ func (m *memPubRepo) UpdatePublication(_ context.Context, id, actorID string, is
 				detached = append(detached, old)
 			}
 		}
-		p.MediaIDs = patch.MediaIDs
+		next.MediaIDs = patch.MediaIDs
+	}
+	if patch.Validate != nil {
+		if err := patch.Validate(wasDraft, next); err != nil {
+			return nil, err
+		}
+	}
+	*p = next
+	if patch.ReplaceCategories {
+		p.Categories = nil
+		for i, c := range patch.Categories {
+			p.Categories = append(p.Categories, domain.PublicationCategory{CategoryID: uuid.NewString(), Name: c, DisplayOrder: int32(i)})
+		}
 	}
 	p.UpdatedAt = time.Now().UTC()
 	cp := *p
@@ -98,6 +108,9 @@ func (m *memPubRepo) DeletePublication(_ context.Context, id, actorID string, is
 		return nil, repository.ErrNotFound
 	}
 	if p.UserID != actorID && !isAdmin {
+		if p.IsDraft {
+			return nil, repository.ErrNotFound
+		}
 		return nil, repository.ErrForbidden
 	}
 	delete(m.pubs, id)
@@ -173,6 +186,9 @@ func (m *memPubRepo) SetFavorite(_ context.Context, userID, pubID string, isFavo
 		return nil, repository.ErrNotFound
 	}
 	if p.IsDraft {
+		if p.UserID != userID {
+			return nil, repository.ErrNotFound
+		}
 		return nil, repository.ErrDraftFavorite
 	}
 	k := userID + ":" + pubID
@@ -245,7 +261,7 @@ func TestPublicationLifecycleDraftAutosaveAndFavorites(t *testing.T) {
 	media2 := uuid.NewString()
 	doc := []byte(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Текст заметки"}]}]}`)
 
-	// 1. Больше 4 категорий -> 400
+	// 1. Больше 4 категорий -> 400 TOO_MANY_CATEGORIES
 	if _, err := svc.CreatePublication(ctx, CreateInput{
 		UserID:      author,
 		Title:       "Заголовок",
@@ -253,6 +269,8 @@ func TestPublicationLifecycleDraftAutosaveAndFavorites(t *testing.T) {
 		Categories:  []string{"Go", "Rust", "SQL", "Linux", "Docker"},
 	}); err == nil {
 		t.Fatal("expected error for >4 categories")
+	} else if appErr := apperr.FromGRPC(apperr.ToGRPC(err)); appErr.Reason != apperr.ReasonTooManyCategories {
+		t.Fatalf("expected reason %s, got %s", apperr.ReasonTooManyCategories, appErr.Reason)
 	}
 
 	// 2. Создание черновика не публикует событие и скрыто от чужих читателей
@@ -343,5 +361,134 @@ func TestPublicationLifecycleDraftAutosaveAndFavorites(t *testing.T) {
 	}
 	if len(pubEv.topics) != 3 || pubEv.topics[2] != "publication.deleted" {
 		t.Fatalf("expected publication.deleted event, got %v", pubEv.topics)
+	}
+}
+
+func TestPublicationEdgeCasesAndInvariants(t *testing.T) {
+	ctx := context.Background()
+	repo := newMemPubRepo()
+	pubEv := &fakePubEvents{}
+	svc := NewPublicationService(repo, pubEv, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+
+	author := uuid.NewString()
+	reader := uuid.NewString()
+	media1 := uuid.NewString()
+	doc := []byte(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Текст"}]}]}`)
+	emptyDoc := []byte(`{"type":"doc","content":[]}`)
+
+	// 1. media_ids с одними пробелами не должны проходить проверку пустой публикации
+	if _, err := svc.CreatePublication(ctx, CreateInput{
+		UserID:      author,
+		Title:       "Пустой пост",
+		ContentJSON: emptyDoc,
+		MediaIDs:    []string{"   "},
+	}); err == nil {
+		t.Fatal("expected error when plain_text is empty and media_ids only has spaces")
+	}
+
+	// 2. Пустой черновик можно создать и очищать ему заголовок без is_autosave, но нельзя опубликовать
+	emptyDraft, err := svc.CreatePublication(ctx, CreateInput{
+		UserID:      author,
+		Title:       "Набросок",
+		ContentJSON: emptyDoc,
+		IsDraft:     true,
+	})
+	if err != nil {
+		t.Fatalf("create empty draft failed: %v", err)
+	}
+	emptyTitle := ""
+	if _, _, err := svc.UpdatePublication(ctx, UpdateInput{
+		ID:      emptyDraft.ID,
+		ActorID: author,
+		Title:   &emptyTitle,
+	}); err != nil {
+		t.Fatalf("expected clearing title on draft to succeed, got: %v", err)
+	}
+	notDraft := false
+	if _, _, err := svc.UpdatePublication(ctx, UpdateInput{
+		ID:      emptyDraft.ID,
+		ActorID: author,
+		IsDraft: &notDraft,
+	}); err == nil {
+		t.Fatal("expected publishing empty draft to fail with 400")
+	}
+
+	// 3. Чужой черновик отдаёт 404 (а не 403/400) на PATCH, DELETE, favorite
+	if _, _, err := svc.UpdatePublication(ctx, UpdateInput{ID: emptyDraft.ID, ActorID: reader, Title: &emptyTitle}); apperr.FromGRPC(apperr.ToGRPC(err)).HTTPStatus != 404 {
+		t.Fatalf("expected 404 on non-owner draft PATCH, got %v", err)
+	}
+	if err := svc.DeletePublication(ctx, emptyDraft.ID, reader, false); apperr.FromGRPC(apperr.ToGRPC(err)).HTTPStatus != 404 {
+		t.Fatalf("expected 404 on non-owner draft DELETE, got %v", err)
+	}
+	if _, _, err := svc.SetFavorite(ctx, reader, emptyDraft.ID, true); apperr.FromGRPC(apperr.ToGRPC(err)).HTTPStatus != 404 {
+		t.Fatalf("expected 404 on non-owner draft favorite, got %v", err)
+	}
+
+	// 4. Опубликованный пост нельзя вернуть в черновик (is_draft: false -> true) и нельзя затереть заголовок через is_autosave
+	pub, err := svc.CreatePublication(ctx, CreateInput{
+		UserID:      author,
+		Title:       "Опубликовано",
+		ContentJSON: doc,
+		MediaIDs:    []string{media1},
+	})
+	if err != nil {
+		t.Fatalf("create published failed: %v", err)
+	}
+	asDraft := true
+	if _, _, err := svc.UpdatePublication(ctx, UpdateInput{
+		ID:      pub.ID,
+		ActorID: author,
+		IsDraft: &asDraft,
+	}); err == nil {
+		t.Fatal("expected unpublishing published post to fail with 400")
+	}
+	if _, _, err := svc.UpdatePublication(ctx, UpdateInput{
+		ID:         pub.ID,
+		ActorID:    author,
+		Title:      &emptyTitle,
+		IsAutosave: true,
+	}); err == nil {
+		t.Fatal("expected clearing title on published post via autosave to fail")
+	}
+
+	// 5. UUID в верхнем регистре в media_ids канонизируется и не даёт ложных detached_media_ids
+	_, detached, err := svc.UpdatePublication(ctx, UpdateInput{
+		ID:           pub.ID,
+		ActorID:      author,
+		ReplaceMedia: true,
+		MediaIDs:     []string{strings.ToUpper(media1)},
+	})
+	if err != nil {
+		t.Fatalf("update with uppercase media uuid failed: %v", err)
+	}
+	if len(detached) != 0 {
+		t.Fatalf("expected 0 detached media for same UUID in uppercase, got %v", detached)
+	}
+
+	// 6. HandleUserDeleted публикует publication.deleted даже для постов без media_ids
+	pubEv.topics = nil
+	if err := svc.HandleUserDeleted(ctx, strings.ToUpper(author)); err != nil {
+		t.Fatalf("HandleUserDeleted failed: %v", err)
+	}
+	if len(pubEv.topics) != 2 {
+		t.Fatalf("expected 2 publication.deleted events (for both draft without media and published), got %v", pubEv.topics)
+	}
+
+	// 7. Сортировка букв категорий: «Ё» между «Е» и «Ж», «#» в конце
+	groups := groupCategoriesByLetter([]domain.Category{
+		{Name: "123"},
+		{Name: "Ёлка"},
+		{Name: "Жизнь"},
+		{Name: "Еда"},
+		{Name: "Архитектура"},
+		{Name: "Go"},
+	})
+	gotLetters := make([]string, 0, len(groups))
+	for _, g := range groups {
+		gotLetters = append(gotLetters, g.Letter)
+	}
+	want := "G,А,Е,Ё,Ж,#"
+	if strings.Join(gotLetters, ",") != want {
+		t.Fatalf("letters order = %q, want %q", strings.Join(gotLetters, ","), want)
 	}
 }
