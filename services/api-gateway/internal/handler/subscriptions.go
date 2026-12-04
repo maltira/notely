@@ -2,12 +2,15 @@ package handler
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/maltira/notely/pkg/apperr"
+	"github.com/maltira/notely/pkg/logger"
 	identityv1 "github.com/maltira/notely/proto/gen/go/identity/v1"
 	subscriptionv1 "github.com/maltira/notely/proto/gen/go/subscription/v1"
 	"github.com/maltira/notely/services/api-gateway/internal/middleware"
@@ -23,29 +26,36 @@ type SubscriptionsHandler struct {
 	subs       subscriptionv1.SubscriptionServiceClient
 	idInternal identityv1.IdentityInternalServiceClient
 	timeout    time.Duration
+	log        *slog.Logger
 }
 
 func NewSubscriptionsHandler(
 	subs subscriptionv1.SubscriptionServiceClient,
 	idInternal identityv1.IdentityInternalServiceClient,
 	timeout time.Duration,
+	log *slog.Logger,
 ) *SubscriptionsHandler {
+	if log == nil {
+		log = slog.Default()
+	}
 	return &SubscriptionsHandler{
 		subs:       subs,
 		idInternal: idInternal,
 		timeout:    timeout,
+		log:        log,
 	}
 }
 
 func (h *SubscriptionsHandler) Subscribe(c *gin.Context) {
-	targetID := c.Param("target_id")
-	if _, err := uuid.Parse(targetID); err != nil {
+	parsed, err := uuid.Parse(c.Param("target_id"))
+	if err != nil {
 		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректный UUID автора"))
 		return
 	}
+	targetID := parsed.String()
 	userID := c.GetString(middleware.CtxUserID)
 	if userID == targetID {
-		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Нельзя подписаться на самого себя"))
+		writeError(c, apperr.InvalidArgument(apperr.ReasonSelfSubscribe, "Нельзя подписаться на самого себя"))
 		return
 	}
 
@@ -80,8 +90,8 @@ func (h *SubscriptionsHandler) Subscribe(c *gin.Context) {
 }
 
 func (h *SubscriptionsHandler) Unsubscribe(c *gin.Context) {
-	targetID := c.Param("target_id")
-	if _, err := uuid.Parse(targetID); err != nil {
+	parsed, err := uuid.Parse(c.Param("target_id"))
+	if err != nil {
 		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректный UUID автора"))
 		return
 	}
@@ -91,7 +101,7 @@ func (h *SubscriptionsHandler) Unsubscribe(c *gin.Context) {
 
 	if _, err := h.subs.Unsubscribe(ctx, &subscriptionv1.UnsubscribeRequest{
 		UserId:   c.GetString(middleware.CtxUserID),
-		TargetId: targetID,
+		TargetId: parsed.String(),
 	}); err != nil {
 		writeError(c, err)
 		return
@@ -122,7 +132,7 @@ func (h *SubscriptionsHandler) ListMySubscriptions(c *gin.Context) {
 	items := make([]SubscriptionUserDTO, 0, len(resp.GetItems()))
 	for _, it := range resp.GetItems() {
 		summary := AuthorSummaryDTO{ID: it.GetTargetId()}
-		if u, ok := profiles[it.GetTargetId()]; ok {
+		if u := profiles[it.GetTargetId()]; u != nil {
 			summary = *mapAuthorSummary(u)
 		}
 		items = append(items, SubscriptionUserDTO{
@@ -155,22 +165,37 @@ func (h *SubscriptionsHandler) ListMySubscribers(c *gin.Context) {
 	for _, it := range resp.GetItems() {
 		ids = append(ids, it.GetUserId())
 	}
-	profiles := h.fetchSummaries(ctx, ids)
 
-	var mutual map[string]bool
+	var (
+		wg       sync.WaitGroup
+		profiles map[string]*identityv1.UserSummary
+		mutual   map[string]bool
+	)
 	if len(ids) > 0 {
-		if mResp, err := h.subs.CheckBatchSubscribed(ctx, &subscriptionv1.CheckBatchSubscribedRequest{
-			UserId:    userID,
-			TargetIds: ids,
-		}); err == nil {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			profiles = h.fetchSummaries(ctx, ids)
+		}()
+		go func() {
+			defer wg.Done()
+			mResp, err := h.subs.CheckBatchSubscribed(ctx, &subscriptionv1.CheckBatchSubscribedRequest{
+				UserId:    userID,
+				TargetIds: ids,
+			})
+			if err != nil {
+				logger.FromContext(ctx, h.log).Warn("failed to check mutual subscriptions", slog.String("error", err.Error()))
+				return
+			}
 			mutual = mResp.GetSubscribed()
-		}
+		}()
+		wg.Wait()
 	}
 
 	items := make([]SubscriptionUserDTO, 0, len(resp.GetItems()))
 	for _, it := range resp.GetItems() {
 		summary := AuthorSummaryDTO{ID: it.GetUserId()}
-		if u, ok := profiles[it.GetUserId()]; ok {
+		if u := profiles[it.GetUserId()]; u != nil {
 			summary = *mapAuthorSummary(u)
 		}
 		items = append(items, SubscriptionUserDTO{
@@ -191,6 +216,7 @@ func (h *SubscriptionsHandler) fetchSummaries(ctx context.Context, ids []string)
 	}
 	resp, err := h.idInternal.GetUsersByIDs(ctx, &identityv1.GetUsersByIDsRequest{UserIds: ids})
 	if err != nil {
+		logger.FromContext(ctx, h.log).Warn("failed to enrich subscription user summaries", slog.String("error", err.Error()))
 		return nil
 	}
 	return resp.GetUsers()

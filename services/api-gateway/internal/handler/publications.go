@@ -3,16 +3,24 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/maltira/notely/pkg/apperr"
+	"github.com/maltira/notely/pkg/logger"
 	identityv1 "github.com/maltira/notely/proto/gen/go/identity/v1"
 	publicationv1 "github.com/maltira/notely/proto/gen/go/publication/v1"
 	subscriptionv1 "github.com/maltira/notely/proto/gen/go/subscription/v1"
 	"github.com/maltira/notely/services/api-gateway/internal/middleware"
+)
+
+const (
+	followingIDsPageLimit = 1000
+	followingIDsMaxTotal  = 5000
 )
 
 type AuthorSummaryDTO struct {
@@ -62,6 +70,7 @@ type PublicationsHandler struct {
 	subInternal subscriptionv1.SubscriptionInternalServiceClient
 	idInternal  identityv1.IdentityInternalServiceClient
 	timeout     time.Duration
+	log         *slog.Logger
 }
 
 func NewPublicationsHandler(
@@ -69,22 +78,29 @@ func NewPublicationsHandler(
 	subInternal subscriptionv1.SubscriptionInternalServiceClient,
 	idInternal identityv1.IdentityInternalServiceClient,
 	timeout time.Duration,
+	log *slog.Logger,
 ) *PublicationsHandler {
+	if log == nil {
+		log = slog.Default()
+	}
 	return &PublicationsHandler{
 		pubs:        pubs,
 		subInternal: subInternal,
 		idInternal:  idInternal,
 		timeout:     timeout,
+		log:         log,
 	}
 }
 
 func (h *PublicationsHandler) ListPublications(c *gin.Context) {
 	catID := c.Query("category_id")
 	if catID != "" {
-		if _, err := uuid.Parse(catID); err != nil {
+		parsed, err := uuid.Parse(catID)
+		if err != nil {
 			writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректный UUID в поле category_id"))
 			return
 		}
+		catID = parsed.String()
 	}
 
 	ctx, cancel := grpcCtx(c, h.timeout)
@@ -113,12 +129,31 @@ func (h *PublicationsHandler) GetFollowingFeed(c *gin.Context) {
 	ctx, cancel := grpcCtx(c, h.timeout)
 	defer cancel()
 
-	followingResp, err := h.subInternal.GetFollowingIDs(ctx, &subscriptionv1.GetFollowingIDsRequest{UserId: userID})
-	if err != nil {
-		writeError(c, err)
-		return
+	var (
+		authorIDs []string
+		cursor    string
+	)
+	for len(authorIDs) < followingIDsMaxTotal {
+		followingResp, err := h.subInternal.GetFollowingIDs(ctx, &subscriptionv1.GetFollowingIDsRequest{
+			UserId: userID,
+			Cursor: cursor,
+			Limit:  followingIDsPageLimit,
+		})
+		if err != nil {
+			writeError(c, err)
+			return
+		}
+		authorIDs = append(authorIDs, followingResp.GetTargetIds()...)
+		if !followingResp.GetHasMore() || followingResp.GetNextCursor() == "" {
+			break
+		}
+		cursor = followingResp.GetNextCursor()
 	}
-	if len(followingResp.GetTargetIds()) == 0 {
+	if len(authorIDs) > followingIDsMaxTotal {
+		authorIDs = authorIDs[:followingIDsMaxTotal]
+	}
+
+	if len(authorIDs) == 0 {
 		pg := parsePagination(c)
 		c.JSON(http.StatusOK, gin.H{
 			"publications": []PublicationDTO{},
@@ -128,7 +163,7 @@ func (h *PublicationsHandler) GetFollowingFeed(c *gin.Context) {
 	}
 
 	resp, err := h.pubs.ListPublicationsByAuthors(ctx, &publicationv1.ListPublicationsByAuthorsRequest{
-		AuthorIds:  followingResp.GetTargetIds(),
+		AuthorIds:  authorIDs,
 		Pagination: parsePagination(c),
 		Search:     c.Query("search"),
 	})
@@ -153,12 +188,12 @@ func (h *PublicationsHandler) ListMyDrafts(c *gin.Context) {
 }
 
 func (h *PublicationsHandler) ListAuthorPublications(c *gin.Context) {
-	authorID := c.Param("id")
-	if _, err := uuid.Parse(authorID); err != nil {
+	parsed, err := uuid.Parse(c.Param("id"))
+	if err != nil {
 		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректный UUID автора"))
 		return
 	}
-	h.listUserPubs(c, authorID, false)
+	h.listUserPubs(c, parsed.String(), false)
 }
 
 func (h *PublicationsHandler) listUserPubs(c *gin.Context, targetUserID string, isDraft bool) {
@@ -207,11 +242,12 @@ func (h *PublicationsHandler) ListFavorites(c *gin.Context) {
 }
 
 func (h *PublicationsHandler) GetPublication(c *gin.Context) {
-	id := c.Param("id")
-	if _, err := uuid.Parse(id); err != nil {
+	parsed, err := uuid.Parse(c.Param("id"))
+	if err != nil {
 		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректный UUID публикации"))
 		return
 	}
+	id := parsed.String()
 
 	ctx, cancel := grpcCtx(c, h.timeout)
 	defer cancel()
@@ -280,11 +316,12 @@ type updatePubReq struct {
 }
 
 func (h *PublicationsHandler) UpdatePublication(c *gin.Context) {
-	id := c.Param("id")
-	if _, err := uuid.Parse(id); err != nil {
+	parsed, err := uuid.Parse(c.Param("id"))
+	if err != nil {
 		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректный UUID публикации"))
 		return
 	}
+	id := parsed.String()
 
 	var req updatePubReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -326,8 +363,8 @@ func (h *PublicationsHandler) UpdatePublication(c *gin.Context) {
 }
 
 func (h *PublicationsHandler) DeletePublication(c *gin.Context) {
-	id := c.Param("id")
-	if _, err := uuid.Parse(id); err != nil {
+	parsed, err := uuid.Parse(c.Param("id"))
+	if err != nil {
 		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректный UUID публикации"))
 		return
 	}
@@ -336,7 +373,7 @@ func (h *PublicationsHandler) DeletePublication(c *gin.Context) {
 	defer cancel()
 
 	if _, err := h.pubs.DeletePublication(ctx, &publicationv1.DeletePublicationRequest{
-		Id:      id,
+		Id:      parsed.String(),
 		ActorId: c.GetString(middleware.CtxUserID),
 		IsAdmin: c.GetString(middleware.CtxRole) == "admin",
 	}); err != nil {
@@ -355,8 +392,8 @@ func (h *PublicationsHandler) RemoveFavorite(c *gin.Context) {
 }
 
 func (h *PublicationsHandler) setFavorite(c *gin.Context, isFav bool) {
-	id := c.Param("id")
-	if _, err := uuid.Parse(id); err != nil {
+	parsed, err := uuid.Parse(c.Param("id"))
+	if err != nil {
 		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректный UUID публикации"))
 		return
 	}
@@ -366,7 +403,7 @@ func (h *PublicationsHandler) setFavorite(c *gin.Context, isFav bool) {
 
 	resp, err := h.pubs.SetFavorite(ctx, &publicationv1.SetFavoriteRequest{
 		UserId:        c.GetString(middleware.CtxUserID),
-		PublicationId: id,
+		PublicationId: parsed.String(),
 		IsFavorite:    isFav,
 	})
 	if err != nil {
@@ -425,22 +462,41 @@ func (h *PublicationsHandler) enrichPublications(ctx context.Context, pubs []*pu
 		userIDs = append(userIDs, uid)
 	}
 
-	var authors map[string]*identityv1.UserSummary
+	var (
+		wg      sync.WaitGroup
+		authors map[string]*identityv1.UserSummary
+		favMap  map[string]bool
+	)
+
 	if h.idInternal != nil && len(userIDs) > 0 {
-		if resp, err := h.idInternal.GetUsersByIDs(ctx, &identityv1.GetUsersByIDsRequest{UserIds: userIDs}); err == nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp, err := h.idInternal.GetUsersByIDs(ctx, &identityv1.GetUsersByIDsRequest{UserIds: userIDs})
+			if err != nil {
+				logger.FromContext(ctx, h.log).Warn("failed to enrich publication authors", slog.String("error", err.Error()))
+				return
+			}
 			authors = resp.GetUsers()
-		}
+		}()
 	}
 
-	var favMap map[string]bool
 	if !allFavorited && viewerID != "" && h.pubs != nil {
-		if resp, err := h.pubs.CheckFavoritesBatch(ctx, &publicationv1.CheckFavoritesBatchRequest{
-			UserId:         viewerID,
-			PublicationIds: pubIDs,
-		}); err == nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp, err := h.pubs.CheckFavoritesBatch(ctx, &publicationv1.CheckFavoritesBatchRequest{
+				UserId:         viewerID,
+				PublicationIds: pubIDs,
+			})
+			if err != nil {
+				logger.FromContext(ctx, h.log).Warn("failed to enrich publication favorites", slog.String("error", err.Error()))
+				return
+			}
 			favMap = resp.GetFavorites()
-		}
+		}()
 	}
+	wg.Wait()
 
 	out := make([]PublicationDTO, 0, len(pubs))
 	for _, p := range pubs {
@@ -474,7 +530,7 @@ func (h *PublicationsHandler) enrichPublications(ctx context.Context, pubs []*pu
 			CreatedAt:      p.GetCreatedAt().AsTime(),
 			UpdatedAt:      p.GetUpdatedAt().AsTime(),
 		}
-		if a, ok := authors[p.GetUserId()]; ok {
+		if a := authors[p.GetUserId()]; a != nil {
 			dto.Author = mapAuthorSummary(a)
 		}
 		out = append(out, dto)

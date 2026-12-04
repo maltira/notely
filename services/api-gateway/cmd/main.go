@@ -172,11 +172,12 @@ func run() error {
 
 	authH := handler.NewAuthHandler(identityClient, cfg.GRPCTimeout, cfg.Env)
 	settingsH := handler.NewSettingsHandler(identityClient, cfg.GRPCTimeout, cfg.Env)
-	usersH := handler.NewUsersHandler(identityClient, subClient, cfg.GRPCTimeout)
-	pubsH := handler.NewPublicationsHandler(pubClient, subInternalClient, identityInternalClient, cfg.GRPCTimeout)
-	subsH := handler.NewSubscriptionsHandler(subClient, identityInternalClient, cfg.GRPCTimeout)
+	usersH := handler.NewUsersHandler(identityClient, subClient, cfg.GRPCTimeout, log)
+	pubsH := handler.NewPublicationsHandler(pubClient, subInternalClient, identityInternalClient, cfg.GRPCTimeout, log)
+	subsH := handler.NewSubscriptionsHandler(subClient, identityInternalClient, cfg.GRPCTimeout, log)
 
 	optAuthMW := middleware.OptionalAuth(jwtMgr)
+	optActiveMW := middleware.OptionalActiveUser(rdsCache, identityInternalClient, cfg.GRPCTimeout, log)
 	authMW := middleware.AuthRequired(jwtMgr)
 	activeMW := middleware.RequireActiveUser(rdsCache, identityInternalClient, cfg.GRPCTimeout, log)
 	originMW := middleware.CheckOrigin(origins)
@@ -228,7 +229,7 @@ func run() error {
 			pubs.GET("/my", authMW, activeMW, pubsH.ListMyPublications)
 			pubs.GET("/drafts", authMW, activeMW, pubsH.ListMyDrafts)
 			pubs.GET("/favorites", authMW, activeMW, pubsH.ListFavorites)
-			pubs.GET("/:id", pubsH.GetPublication)
+			pubs.GET("/:id", optActiveMW, pubsH.GetPublication)
 
 			pubs.POST("", authMW, activeMW, writeRateMW, pubsH.CreatePublication)
 			pubs.PATCH("/:id", authMW, activeMW, writeRateMW, pubsH.UpdatePublication)

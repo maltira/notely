@@ -1,22 +1,30 @@
 package handler
 
 import (
+	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/maltira/notely/pkg/apperr"
+	"github.com/maltira/notely/pkg/logger"
 	identityv1 "github.com/maltira/notely/proto/gen/go/identity/v1"
 	subscriptionv1 "github.com/maltira/notely/proto/gen/go/subscription/v1"
 	"github.com/maltira/notely/services/api-gateway/internal/middleware"
 )
 
+type AuthorListItemDTO struct {
+	UserDTO
+	IsSubscribed bool `json:"is_subscribed"`
+}
+
 type AuthorWithStatsDTO struct {
 	UserDTO
-	FollowersCount int64 `json:"followers_count,omitempty"`
-	FollowingCount int64 `json:"following_count,omitempty"`
+	FollowersCount int64 `json:"followers_count"`
+	FollowingCount int64 `json:"following_count"`
 	IsSubscribed   bool  `json:"is_subscribed"`
 }
 
@@ -24,10 +32,14 @@ type UsersHandler struct {
 	identity identityv1.IdentityServiceClient
 	subs     subscriptionv1.SubscriptionServiceClient
 	timeout  time.Duration
+	log      *slog.Logger
 }
 
-func NewUsersHandler(identity identityv1.IdentityServiceClient, subs subscriptionv1.SubscriptionServiceClient, timeout time.Duration) *UsersHandler {
-	return &UsersHandler{identity: identity, subs: subs, timeout: timeout}
+func NewUsersHandler(identity identityv1.IdentityServiceClient, subs subscriptionv1.SubscriptionServiceClient, timeout time.Duration, log *slog.Logger) *UsersHandler {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &UsersHandler{identity: identity, subs: subs, timeout: timeout, log: log}
 }
 
 func (h *UsersHandler) ListAuthors(c *gin.Context) {
@@ -56,14 +68,16 @@ func (h *UsersHandler) ListAuthors(c *gin.Context) {
 		if sResp, err := h.subs.CheckBatchSubscribed(ctx, &subscriptionv1.CheckBatchSubscribedRequest{
 			UserId:    viewerID,
 			TargetIds: ids,
-		}); err == nil {
+		}); err != nil {
+			logger.FromContext(ctx, h.log).Warn("failed to enrich author subscriptions", slog.String("error", err.Error()))
+		} else {
 			subMap = sResp.GetSubscribed()
 		}
 	}
 
-	authors := make([]AuthorWithStatsDTO, 0, len(resp.GetUsers()))
+	authors := make([]AuthorListItemDTO, 0, len(resp.GetUsers()))
 	for _, u := range resp.GetUsers() {
-		authors = append(authors, AuthorWithStatsDTO{
+		authors = append(authors, AuthorListItemDTO{
 			UserDTO:      mapUser(u, false),
 			IsSubscribed: subMap[u.GetId()],
 		})
@@ -75,11 +89,12 @@ func (h *UsersHandler) ListAuthors(c *gin.Context) {
 }
 
 func (h *UsersHandler) GetAuthorByID(c *gin.Context) {
-	id := c.Param("id")
-	if _, err := uuid.Parse(id); err != nil {
+	parsed, err := uuid.Parse(c.Param("id"))
+	if err != nil {
 		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректный UUID автора"))
 		return
 	}
+	id := parsed.String()
 
 	ctx, cancel := grpcCtx(c, h.timeout)
 	defer cancel()
@@ -95,18 +110,43 @@ func (h *UsersHandler) GetAuthorByID(c *gin.Context) {
 
 	author := AuthorWithStatsDTO{UserDTO: mapUser(resp.GetUser(), false)}
 	if h.subs != nil {
-		if st, err := h.subs.GetStats(ctx, &subscriptionv1.GetStatsRequest{UserId: id}); err == nil {
-			author.FollowersCount = st.GetFollowersCount()
-			author.FollowingCount = st.GetFollowingCount()
-		}
-		if viewerID := c.GetString(middleware.CtxUserID); viewerID != "" && viewerID != id {
-			if subResp, err := h.subs.CheckBatchSubscribed(ctx, &subscriptionv1.CheckBatchSubscribedRequest{
-				UserId:    viewerID,
-				TargetIds: []string{id},
-			}); err == nil {
-				author.IsSubscribed = subResp.GetSubscribed()[id]
+		var (
+			wg             sync.WaitGroup
+			followersCount int64
+			followingCount int64
+			isSubscribed   bool
+		)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st, err := h.subs.GetStats(ctx, &subscriptionv1.GetStatsRequest{UserId: id})
+			if err != nil {
+				logger.FromContext(ctx, h.log).Warn("failed to fetch author subscription stats", slog.String("author_id", id), slog.String("error", err.Error()))
+				return
 			}
+			followersCount = st.GetFollowersCount()
+			followingCount = st.GetFollowingCount()
+		}()
+
+		if viewerID := c.GetString(middleware.CtxUserID); viewerID != "" && viewerID != id {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				subResp, err := h.subs.CheckBatchSubscribed(ctx, &subscriptionv1.CheckBatchSubscribedRequest{
+					UserId:    viewerID,
+					TargetIds: []string{id},
+				})
+				if err != nil {
+					logger.FromContext(ctx, h.log).Warn("failed to check subscription status for author", slog.String("author_id", id), slog.String("error", err.Error()))
+					return
+				}
+				isSubscribed = subResp.GetSubscribed()[id]
+			}()
 		}
+		wg.Wait()
+		author.FollowersCount = followersCount
+		author.FollowingCount = followingCount
+		author.IsSubscribed = isSubscribed
 	}
 	c.JSON(http.StatusOK, gin.H{"author": author})
 }
@@ -185,11 +225,12 @@ type adminUpdateUserReq struct {
 }
 
 func (h *UsersHandler) AdminUpdateUser(c *gin.Context) {
-	id := c.Param("id")
-	if _, err := uuid.Parse(id); err != nil {
+	parsed, err := uuid.Parse(c.Param("id"))
+	if err != nil {
 		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректный UUID пользователя"))
 		return
 	}
+	id := parsed.String()
 	var req adminUpdateUserReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректные данные"))
@@ -232,11 +273,12 @@ type adminBlockReq struct {
 }
 
 func (h *UsersHandler) AdminSetUserBlock(c *gin.Context) {
-	id := c.Param("id")
-	if _, err := uuid.Parse(id); err != nil {
+	parsed, err := uuid.Parse(c.Param("id"))
+	if err != nil {
 		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректный UUID пользователя"))
 		return
 	}
+	id := parsed.String()
 	var req adminBlockReq
 	if err := c.ShouldBindJSON(&req); err != nil || req.IsBlock == nil {
 		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Укажите булево поле is_block"))
@@ -262,11 +304,12 @@ func (h *UsersHandler) AdminSetUserBlock(c *gin.Context) {
 }
 
 func (h *UsersHandler) AdminDeleteUser(c *gin.Context) {
-	id := c.Param("id")
-	if _, err := uuid.Parse(id); err != nil {
+	parsed, err := uuid.Parse(c.Param("id"))
+	if err != nil {
 		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректный UUID пользователя"))
 		return
 	}
+	id := parsed.String()
 	if id == c.GetString(middleware.CtxUserID) {
 		writeError(c, apperr.PermissionDenied(apperr.ReasonForbidden, "Нельзя удалить самого себя через админ-панель"))
 		return

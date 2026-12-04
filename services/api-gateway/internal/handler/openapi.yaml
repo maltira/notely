@@ -356,7 +356,7 @@ paths:
                 content: { type: object, description: TipTap JSON document }
                 is_draft: { type: boolean }
                 categories: { type: array, maxItems: 4, items: { type: string, maxLength: 40 } }
-                media_ids: { type: array, items: { type: string, format: uuid } }
+                media_ids: { type: array, maxItems: 50, items: { type: string, format: uuid } }
       responses:
         '201': { description: Публикация создана }
   /api/v1/publications/following:
@@ -402,6 +402,9 @@ paths:
   /api/v1/publications/{id}:
     get:
       summary: Получить публикацию по ID (черновик доступен только владельцу и админу)
+      security:
+        - {}
+        - BearerAuth: []
       parameters:
         - $ref: '#/components/parameters/IDParam'
       responses:
@@ -421,8 +424,8 @@ paths:
                 title: { type: string, maxLength: 200 }
                 content: { type: object }
                 is_draft: { type: boolean }
-                categories: { type: array, maxItems: 4, items: { type: string } }
-                media_ids: { type: array, items: { type: string, format: uuid } }
+                categories: { type: array, maxItems: 4, items: { type: string, maxLength: 40 } }
+                media_ids: { type: array, maxItems: 50, items: { type: string, format: uuid } }
                 is_autosave: { type: boolean }
       responses:
         '200': { description: Публикация обновлена }
