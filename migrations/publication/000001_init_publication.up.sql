@@ -42,4 +42,4 @@ CREATE TABLE IF NOT EXISTS favorite_publications (
 );
 
 CREATE INDEX IF NOT EXISTS idx_favorite_publications_pub_id ON favorite_publications(publication_id);
-CREATE INDEX IF NOT EXISTS idx_favorite_publications_user_created ON favorite_publications(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_favorite_publications_user_created ON favorite_publications(user_id, created_at DESC, publication_id ASC);

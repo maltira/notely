@@ -662,6 +662,8 @@ func (x *GetStatsResponse) GetFollowingCount() int64 {
 type GetFollowingIDsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	Cursor        string                 `protobuf:"bytes,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -703,9 +705,25 @@ func (x *GetFollowingIDsRequest) GetUserId() string {
 	return ""
 }
 
+func (x *GetFollowingIDsRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *GetFollowingIDsRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
 type GetFollowingIDsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TargetIds     []string               `protobuf:"bytes,1,rep,name=target_ids,json=targetIds,proto3" json:"target_ids,omitempty"`
+	NextCursor    string                 `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
+	HasMore       bool                   `protobuf:"varint,3,opt,name=has_more,json=hasMore,proto3" json:"has_more,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -747,9 +765,25 @@ func (x *GetFollowingIDsResponse) GetTargetIds() []string {
 	return nil
 }
 
+func (x *GetFollowingIDsResponse) GetNextCursor() string {
+	if x != nil {
+		return x.NextCursor
+	}
+	return ""
+}
+
+func (x *GetFollowingIDsResponse) GetHasMore() bool {
+	if x != nil {
+		return x.HasMore
+	}
+	return false
+}
+
 type GetSubscriberIDsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	AuthorId      string                 `protobuf:"bytes,1,opt,name=author_id,json=authorId,proto3" json:"author_id,omitempty"`
+	Cursor        string                 `protobuf:"bytes,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -791,9 +825,25 @@ func (x *GetSubscriberIDsRequest) GetAuthorId() string {
 	return ""
 }
 
+func (x *GetSubscriberIDsRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *GetSubscriberIDsRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
 type GetSubscriberIDsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SubscriberIds []string               `protobuf:"bytes,1,rep,name=subscriber_ids,json=subscriberIds,proto3" json:"subscriber_ids,omitempty"`
+	NextCursor    string                 `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
+	HasMore       bool                   `protobuf:"varint,3,opt,name=has_more,json=hasMore,proto3" json:"has_more,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -833,6 +883,20 @@ func (x *GetSubscriberIDsResponse) GetSubscriberIds() []string {
 		return x.SubscriberIds
 	}
 	return nil
+}
+
+func (x *GetSubscriberIDsResponse) GetNextCursor() string {
+	if x != nil {
+		return x.NextCursor
+	}
+	return ""
+}
+
+func (x *GetSubscriberIDsResponse) GetHasMore() bool {
+	if x != nil {
+		return x.HasMore
+	}
+	return false
 }
 
 var File_subscription_v1_subscription_proto protoreflect.FileDescriptor
@@ -888,16 +952,26 @@ const file_subscription_v1_subscription_proto_rawDesc = "" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\"d\n" +
 	"\x10GetStatsResponse\x12'\n" +
 	"\x0ffollowers_count\x18\x01 \x01(\x03R\x0efollowersCount\x12'\n" +
-	"\x0ffollowing_count\x18\x02 \x01(\x03R\x0efollowingCount\"1\n" +
+	"\x0ffollowing_count\x18\x02 \x01(\x03R\x0efollowingCount\"_\n" +
 	"\x16GetFollowingIDsRequest\x12\x17\n" +
-	"\auser_id\x18\x01 \x01(\tR\x06userId\"8\n" +
+	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x16\n" +
+	"\x06cursor\x18\x02 \x01(\tR\x06cursor\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limit\"t\n" +
 	"\x17GetFollowingIDsResponse\x12\x1d\n" +
 	"\n" +
-	"target_ids\x18\x01 \x03(\tR\ttargetIds\"6\n" +
+	"target_ids\x18\x01 \x03(\tR\ttargetIds\x12\x1f\n" +
+	"\vnext_cursor\x18\x02 \x01(\tR\n" +
+	"nextCursor\x12\x19\n" +
+	"\bhas_more\x18\x03 \x01(\bR\ahasMore\"d\n" +
 	"\x17GetSubscriberIDsRequest\x12\x1b\n" +
-	"\tauthor_id\x18\x01 \x01(\tR\bauthorId\"A\n" +
+	"\tauthor_id\x18\x01 \x01(\tR\bauthorId\x12\x16\n" +
+	"\x06cursor\x18\x02 \x01(\tR\x06cursor\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limit\"}\n" +
 	"\x18GetSubscriberIDsResponse\x12%\n" +
-	"\x0esubscriber_ids\x18\x01 \x03(\tR\rsubscriberIds2\xdb\x04\n" +
+	"\x0esubscriber_ids\x18\x01 \x03(\tR\rsubscriberIds\x12\x1f\n" +
+	"\vnext_cursor\x18\x02 \x01(\tR\n" +
+	"nextCursor\x12\x19\n" +
+	"\bhas_more\x18\x03 \x01(\bR\ahasMore2\xdb\x04\n" +
 	"\x13SubscriptionService\x12R\n" +
 	"\tSubscribe\x12!.subscription.v1.SubscribeRequest\x1a\".subscription.v1.SubscribeResponse\x12X\n" +
 	"\vUnsubscribe\x12#.subscription.v1.UnsubscribeRequest\x1a$.subscription.v1.UnsubscribeResponse\x12j\n" +

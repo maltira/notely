@@ -8,3 +8,4 @@ CREATE TABLE IF NOT EXISTS subscriptions (
 
 CREATE INDEX IF NOT EXISTS idx_subscriptions_user_created ON subscriptions(user_id, created_at DESC, target_id ASC);
 CREATE INDEX IF NOT EXISTS idx_subscriptions_target_created ON subscriptions(target_id, created_at DESC, user_id ASC);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_target_user ON subscriptions(target_id, user_id ASC);

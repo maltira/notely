@@ -82,16 +82,24 @@ message GetStatsResponse {
 
 message GetFollowingIDsRequest {
   string user_id = 1;
+  string cursor = 2;
+  int32 limit = 3;
 }
 
 message GetFollowingIDsResponse {
   repeated string target_ids = 1;
+  string next_cursor = 2;
+  bool has_more = 3;
 }
 
 message GetSubscriberIDsRequest {
   string author_id = 1;
+  string cursor = 2;
+  int32 limit = 3;
 }
 
 message GetSubscriberIDsResponse {
   repeated string subscriber_ids = 1;
+  string next_cursor = 2;
+  bool has_more = 3;
 }
