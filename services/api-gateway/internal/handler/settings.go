@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -12,24 +13,34 @@ import (
 	"github.com/maltira/notely/pkg/logger"
 	identityv1 "github.com/maltira/notely/proto/gen/go/identity/v1"
 	mediav1 "github.com/maltira/notely/proto/gen/go/media/v1"
+	notificationv1 "github.com/maltira/notely/proto/gen/go/notification/v1"
 	"github.com/maltira/notely/services/api-gateway/internal/middleware"
 )
 
 type SettingsHandler struct {
 	identity      identityv1.IdentityServiceClient
 	mediaInternal mediav1.MediaInternalServiceClient
+	notifs        notificationv1.NotificationServiceClient
 	timeout       time.Duration
 	env           string
 	log           *slog.Logger
 }
 
-func NewSettingsHandler(identity identityv1.IdentityServiceClient, mediaInternal mediav1.MediaInternalServiceClient, timeout time.Duration, env string, log *slog.Logger) *SettingsHandler {
+func NewSettingsHandler(
+	identity identityv1.IdentityServiceClient,
+	mediaInternal mediav1.MediaInternalServiceClient,
+	notifs notificationv1.NotificationServiceClient,
+	timeout time.Duration,
+	env string,
+	log *slog.Logger,
+) *SettingsHandler {
 	if log == nil {
 		log = slog.Default()
 	}
 	return &SettingsHandler{
 		identity:      identity,
 		mediaInternal: mediaInternal,
+		notifs:        notifs,
 		timeout:       timeout,
 		env:           env,
 		log:           log,
@@ -40,15 +51,41 @@ func (h *SettingsHandler) GetAll(c *gin.Context) {
 	ctx, cancel := grpcCtx(c, h.timeout)
 	defer cancel()
 
-	resp, err := h.identity.GetProfile(ctx, &identityv1.GetProfileRequest{
-		UserId: c.GetString(middleware.CtxUserID),
-	})
-	if err != nil {
-		writeError(c, err)
+	userID := c.GetString(middleware.CtxUserID)
+	var (
+		wg       sync.WaitGroup
+		profResp *identityv1.GetProfileResponse
+		profErr  error
+		prefsDTO = mapNotificationPreferences(nil)
+	)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		profResp, profErr = h.identity.GetProfile(ctx, &identityv1.GetProfileRequest{UserId: userID})
+	}()
+
+	if h.notifs != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			nResp, nErr := h.notifs.GetPreferences(ctx, &notificationv1.GetPreferencesRequest{UserId: userID})
+			if nErr != nil {
+				logger.FromContext(ctx, h.log).Warn("failed to fetch notification preferences for settings", slog.String("error", nErr.Error()))
+				return
+			}
+			prefsDTO = mapNotificationPreferences(nResp.GetPreferences())
+		}()
+	}
+	wg.Wait()
+
+	if profErr != nil {
+		writeError(c, profErr)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"user": mapUser(resp.GetUser(), true),
+		"user":                     mapUser(profResp.GetUser(), true),
+		"notification_preferences": prefsDTO,
 	})
 }
 

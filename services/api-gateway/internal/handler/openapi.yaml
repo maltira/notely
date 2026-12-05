@@ -544,6 +544,61 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /api/v1/settings/notifications:
+    patch:
+      summary: Обновить настройки уведомлений
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                on_new_subscriber: { type: boolean }
+                on_new_publication: { type: boolean }
+                on_publication_favorited: { type: boolean }
+                sound_enabled: { type: boolean }
+      responses:
+        '200': { description: Настройки уведомлений обновлены }
+  /api/v1/notifications:
+    get:
+      summary: Список уведомлений пользователя с пагинацией и обогащением авторов
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - name: unread_only
+          in: query
+          schema: { type: boolean }
+      responses:
+        '200': { description: Список уведомлений и unread_count }
+  /api/v1/notifications/unread-count:
+    get:
+      summary: Количество непрочитанных уведомлений
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Счётчик непрочитанных }
+  /api/v1/notifications/{id}/read:
+    patch:
+      summary: Пометить уведомление прочитанным
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/IDParam'
+      responses:
+        '200': { description: Уведомление отмечено прочитанным }
+  /api/v1/notifications/read-all:
+    post:
+      summary: Пометить все уведомления прочитанными
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Все уведомления отмечены прочитанными }
+  /api/v1/ws/ticket:
+    post:
+      summary: Получить одноразовый WS-тикет на 30 секунд для подключения к /ws?ticket=...
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Одноразовый тикет и expires_in }
   /api/v1/admin/users:
     get:
       summary: Список всех пользователей (только Админ)

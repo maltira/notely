@@ -21,6 +21,7 @@ import (
 	"github.com/maltira/notely/pkg/logger"
 	identityv1 "github.com/maltira/notely/proto/gen/go/identity/v1"
 	mediav1 "github.com/maltira/notely/proto/gen/go/media/v1"
+	notificationv1 "github.com/maltira/notely/proto/gen/go/notification/v1"
 	publicationv1 "github.com/maltira/notely/proto/gen/go/publication/v1"
 	subscriptionv1 "github.com/maltira/notely/proto/gen/go/subscription/v1"
 	"github.com/maltira/notely/services/api-gateway/internal/cache"
@@ -133,6 +134,18 @@ func run() error {
 	mediaInternalClient := mediav1.NewMediaInternalServiceClient(mediaConn)
 	mediaHealthClient := healthpb.NewHealthClient(mediaConn)
 
+	notifConn, err := grpc.NewClient(
+		cfg.NotificationGRPCAddr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithUnaryInterceptor(grpcutil.UnaryClientInterceptor()),
+	)
+	if err != nil {
+		return fmt.Errorf("init notification grpc client: %w", err)
+	}
+	defer func() { _ = notifConn.Close() }()
+	notifClient := notificationv1.NewNotificationServiceClient(notifConn)
+	notifHealthClient := healthpb.NewHealthClient(notifConn)
+
 	jwtMgr, err := pkgjwt.NewManager(cfg.JWTSecret, 15*time.Minute)
 	if err != nil {
 		return fmt.Errorf("init jwt manager: %w", err)
@@ -181,6 +194,7 @@ func run() error {
 	checker.Add("publication-service", grpcHealthCheck(pubHealthClient))
 	checker.Add("subscription-service", grpcHealthCheck(subHealthClient))
 	checker.Add("media-service", grpcHealthCheck(mediaHealthClient))
+	checker.Add("notification-service", grpcHealthCheck(notifHealthClient))
 	router.GET("/healthz", gin.WrapF(checker.HealthzHandler()))
 	router.GET("/readyz", gin.WrapF(checker.ReadyzHandler()))
 	if strings.EqualFold(cfg.Env, "development") || strings.EqualFold(cfg.Env, "dev") {
@@ -188,11 +202,15 @@ func run() error {
 	}
 
 	authH := handler.NewAuthHandler(identityClient, cfg.GRPCTimeout, cfg.Env)
-	settingsH := handler.NewSettingsHandler(identityClient, mediaInternalClient, cfg.GRPCTimeout, cfg.Env, log)
+	settingsH := handler.NewSettingsHandler(identityClient, mediaInternalClient, notifClient, cfg.GRPCTimeout, cfg.Env, log)
 	usersH := handler.NewUsersHandler(identityClient, subClient, cfg.GRPCTimeout, log)
 	pubsH := handler.NewPublicationsHandler(pubClient, subInternalClient, identityInternalClient, mediaInternalClient, cfg.GRPCTimeout, log)
 	subsH := handler.NewSubscriptionsHandler(subClient, identityInternalClient, cfg.GRPCTimeout, log)
 	mediaH := handler.NewMediaHandler(mediaClient, cfg.GRPCTimeout)
+	notifH, err := handler.NewNotificationsHandler(notifClient, identityInternalClient, rdsCache, cfg.NotificationWSURL, cfg.WSInternalSecret, cfg.GRPCTimeout, log)
+	if err != nil {
+		return fmt.Errorf("init notifications handler: %w", err)
+	}
 
 	optAuthMW := middleware.OptionalAuth(jwtMgr)
 	optActiveMW := middleware.OptionalActiveUser(rdsCache, identityInternalClient, cfg.GRPCTimeout, log)
@@ -225,6 +243,7 @@ func run() error {
 			settings.PATCH("/profile", writeRateMW, settingsH.UpdateProfile)
 			settings.PATCH("/email", writeRateMW, settingsH.ChangeEmail)
 			settings.PATCH("/password", writeRateMW, settingsH.ChangePassword)
+			settings.PATCH("/notifications", writeRateMW, notifH.UpdatePreferences)
 			settings.POST("/2fa/totp/setup", writeRateMW, settingsH.SetupTOTP)
 			settings.POST("/2fa/enable", writeRateMW, settingsH.EnableTwoFactor)
 			settings.POST("/2fa/disable", writeRateMW, settingsH.DisableTwoFactor)
@@ -265,6 +284,15 @@ func run() error {
 		}
 		v1.GET("/subscribers", authMW, activeMW, subsH.ListMySubscribers)
 		v1.POST("/media/upload", authMW, activeMW, uploadRateMW, mediaH.Upload)
+		v1.POST("/ws/ticket", authMW, activeMW, writeRateMW, notifH.IssueWSTicket)
+
+		notifs := v1.Group("/notifications", authMW, activeMW)
+		{
+			notifs.GET("", notifH.ListNotifications)
+			notifs.GET("/unread-count", notifH.GetUnreadCount)
+			notifs.PATCH("/:id/read", writeRateMW, notifH.MarkAsRead)
+			notifs.POST("/read-all", writeRateMW, notifH.MarkAllAsRead)
+		}
 
 		admin := v1.Group("/admin", authMW, activeMW, middleware.AdminOnly())
 		{
@@ -275,6 +303,8 @@ func run() error {
 			admin.DELETE("/users/:id", writeRateMW, usersH.AdminDeleteUser)
 		}
 	}
+
+	router.GET("/ws", originMW, notifH.ProxyWS)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
