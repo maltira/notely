@@ -161,10 +161,10 @@ paths:
         '200': { description: Пароль обновлён }
   /api/v1/settings:
     get:
-      summary: Текущие настройки пользователя
+      summary: Текущие настройки пользователя (профиль и настройки уведомлений)
       security: [{ BearerAuth: [] }]
       responses:
-        '200': { description: Профиль пользователя }
+        '200': { description: Профиль пользователя и notification_preferences (null при временной недоступности notification-service) }
   /api/v1/settings/profile:
     patch:
       summary: Обновление профиля (имя, описание, аватар)
@@ -598,7 +598,27 @@ paths:
       summary: Получить одноразовый WS-тикет на 30 секунд для подключения к /ws?ticket=...
       security: [{ BearerAuth: [] }]
       responses:
-        '200': { description: Одноразовый тикет и expires_in }
+        '200':
+          description: Одноразовый тикет и время жизни в секундах
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ticket: { type: string }
+                  expires_in: { type: integer, example: 30 }
+  /ws:
+    get:
+      summary: WebSocket-соединение реального времени (требует Upgrade: websocket, валидный Origin и одноразовый ?ticket=...)
+      parameters:
+        - name: ticket
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '101': { description: Switching Protocols (события connected, notification, unread_count) }
+        '401': { description: Недействительный/истёкший тикет или отозванная сессия }
+        '403': { description: Недопустимый Origin или пользователь заблокирован }
   /api/v1/admin/users:
     get:
       summary: Список всех пользователей (только Админ)

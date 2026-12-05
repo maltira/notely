@@ -1,10 +1,14 @@
 package handler
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -655,11 +659,15 @@ func TestMediaUploadAndProfileAndPublicationAttachDetach(t *testing.T) {
 
 type fakeNotifClient struct {
 	notificationv1.NotificationServiceClient
-	prefs *notificationv1.NotificationPreferences
-	items []*notificationv1.Notification
+	prefs    *notificationv1.NotificationPreferences
+	prefsErr error
+	items    []*notificationv1.Notification
 }
 
 func (f *fakeNotifClient) GetPreferences(_ context.Context, _ *notificationv1.GetPreferencesRequest, _ ...grpc.CallOption) (*notificationv1.GetPreferencesResponse, error) {
+	if f.prefsErr != nil {
+		return nil, f.prefsErr
+	}
 	return &notificationv1.GetPreferencesResponse{Preferences: f.prefs}, nil
 }
 
@@ -671,22 +679,37 @@ func (f *fakeNotifClient) ListNotifications(_ context.Context, _ *notificationv1
 }
 
 type fakeTicketStore struct {
-	tickets map[string]string
+	tickets map[string]cache.WSTicketData
+	seq     int
 }
 
-func (f *fakeTicketStore) IssueWSTicket(_ context.Context, userID string, _ time.Duration) (string, error) {
-	tok := "ticket-" + userID
-	f.tickets[tok] = userID
+func (f *fakeTicketStore) IssueWSTicket(_ context.Context, data cache.WSTicketData, _ time.Duration) (string, error) {
+	f.seq++
+	tok := "ticket-" + data.UserID + "-" + uuid.NewString()
+	f.tickets[tok] = data
 	return tok, nil
 }
 
-func (f *fakeTicketStore) ConsumeWSTicket(_ context.Context, ticket string) (string, error) {
-	uid, ok := f.tickets[ticket]
+func (f *fakeTicketStore) ConsumeWSTicket(_ context.Context, ticket string) (cache.WSTicketData, error) {
+	td, ok := f.tickets[ticket]
 	if !ok {
-		return "", cache.ErrInvalidWSTicket
+		return cache.WSTicketData{}, cache.ErrInvalidWSTicket
 	}
 	delete(f.tickets, ticket)
-	return uid, nil
+	return td, nil
+}
+
+type fakeAccessCache struct {
+	revoked bool
+	cached  *cache.AccessState
+	err     error
+}
+
+func (f *fakeAccessCache) CheckAccessAndRevocation(_ context.Context, _, _ string, _ int64) (bool, *cache.AccessState, error) {
+	return f.revoked, f.cached, f.err
+}
+
+func (f *fakeAccessCache) SetAccess(_ context.Context, _ string, _ cache.AccessState, _ time.Duration) {
 }
 
 func (f *fakeIDInternal) GetUsersByIDs(_ context.Context, req *identityv1.GetUsersByIDsRequest, _ ...grpc.CallOption) (*identityv1.GetUsersByIDsResponse, error) {
@@ -700,6 +723,7 @@ func (f *fakeIDInternal) GetUsersByIDs(_ context.Context, req *identityv1.GetUse
 func TestNotificationsSettingsAggregationAndWSTicketProxy(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	userID := uuid.NewString()
+	sessionID := uuid.NewString()
 	actorID := uuid.NewString()
 	entityID := uuid.NewString()
 
@@ -722,19 +746,22 @@ func TestNotificationsSettingsAggregationAndWSTicketProxy(t *testing.T) {
 		},
 	}
 
-	var gotInternalUID, gotInternalSecret string
+	var gotInternalUID, gotInternalSecret, gotAuth, gotCookie string
 	wsBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotInternalUID = r.Header.Get(headerInternalUserID)
 		gotInternalSecret = r.Header.Get(headerInternalSecret)
+		gotAuth = r.Header.Get("Authorization")
+		gotCookie = r.Header.Get("Cookie")
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer wsBackend.Close()
 
-	tickets := &fakeTicketStore{tickets: make(map[string]string)}
-	idInternal := &fakeIDInternal{access: &identityv1.CheckUserAccessResponse{Exists: true, IsBlock: false}}
+	tickets := &fakeTicketStore{tickets: make(map[string]cache.WSTicketData)}
+	accessCache := &fakeAccessCache{}
+	idInternal := &fakeIDInternal{access: &identityv1.CheckUserAccessResponse{Exists: true, IsBlock: false, SessionActive: true}}
 
 	settingsH := NewSettingsHandler(&fakeIdentityClient{}, nil, notifCli, time.Second, "development", nil)
-	notifH, err := NewNotificationsHandler(notifCli, idInternal, tickets, wsBackend.URL, "secret-123", time.Second, nil)
+	notifH, err := NewNotificationsHandler(notifCli, idInternal, tickets, accessCache, wsBackend.URL, "secret-123", time.Second, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -742,6 +769,8 @@ func TestNotificationsSettingsAggregationAndWSTicketProxy(t *testing.T) {
 	r := gin.New()
 	r.Use(middleware.RequestID(), func(c *gin.Context) {
 		c.Set(middleware.CtxUserID, userID)
+		c.Set(middleware.CtxSessionID, sessionID)
+		c.Set(middleware.CtxTokenIAT, time.Now().UnixMilli())
 		c.Next()
 	})
 	r.GET("/settings", settingsH.GetAll)
@@ -756,6 +785,15 @@ func TestNotificationsSettingsAggregationAndWSTicketProxy(t *testing.T) {
 		t.Fatalf("GET /settings unexpected: %d %s", rec.Code, rec.Body.String())
 	}
 
+	// при сбое notification-service возвращается notification_preferences: null вместо true-дефолтов
+	notifCli.prefsErr = errors.New("notification service down")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/settings", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"notification_preferences":null`) {
+		t.Fatalf("GET /settings degraded expected null prefs, got: %d %s", rec.Code, rec.Body.String())
+	}
+	notifCli.prefsErr = nil
+
 	// 2. GET /notifications обогащает actor из identity-service
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/notifications", nil))
@@ -763,7 +801,7 @@ func TestNotificationsSettingsAggregationAndWSTicketProxy(t *testing.T) {
 		t.Fatalf("GET /notifications unexpected: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// 3. Одноразовый WS-тикет: выдача -> 1-й вход проксируется с X-Notely-User-ID -> повторный вход получает 401
+	// 3. одноразовый WS-тикет: обычный HTTP GET без Upgrade: websocket -> 400 и не сжигает тикет
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/ws/ticket", nil))
 	if rec.Code != http.StatusOK {
@@ -775,27 +813,162 @@ func TestNotificationsSettingsAggregationAndWSTicketProxy(t *testing.T) {
 	}
 	tok := tResp["ticket"].(string)
 
-	wsReq := httptest.NewRequest(http.MethodGet, "/ws?ticket="+tok, nil)
-	// попытка подменить заголовок снаружи должна вырезаться
-	wsReq.Header.Set(headerInternalUserID, "spoofed-id")
-	rec = httptest.NewRecorder()
-	r.ServeHTTP(rec, wsReq)
-	if rec.Code != http.StatusOK || gotInternalUID != userID || gotInternalSecret != "secret-123" {
-		t.Fatalf("WS proxy failed: code=%d uid=%q secret=%q", rec.Code, gotInternalUID, gotInternalSecret)
-	}
-
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ws?ticket="+tok, nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("plain HTTP GET /ws = %d, want 400", rec.Code)
+	}
+
+	// запрос с Upgrade: websocket и попыткой подмены/вырезания X-Notely-User-ID через Connection проксируется корректно
+	wsReq := httptest.NewRequest(http.MethodGet, "/ws?ticket="+tok, nil)
+	wsReq.Header.Set("Upgrade", "websocket")
+	wsReq.Header.Set("Connection", "Upgrade, "+headerInternalUserID)
+	wsReq.Header.Set(headerInternalUserID, "spoofed-id")
+	wsReq.Header.Set("Authorization", "Bearer leaked-token")
+	wsReq.Header.Set("Cookie", "refresh_token=leaked")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, wsReq)
+	if rec.Code != http.StatusOK || gotInternalUID != userID || gotInternalSecret != "secret-123" || gotAuth != "" || gotCookie != "" {
+		t.Fatalf("WS proxy failed: code=%d uid=%q secret=%q auth=%q cookie=%q", rec.Code, gotInternalUID, gotInternalSecret, gotAuth, gotCookie)
+	}
+
+	// повторное использование того же тикета -> 401
+	wsReuse := httptest.NewRequest(http.MethodGet, "/ws?ticket="+tok, nil)
+	wsReuse.Header.Set("Upgrade", "websocket")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, wsReuse)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("reused WS ticket = %d, want 401", rec.Code)
 	}
 
-	// 4. Заблокированный пользователь получает 403 при попытке открыть /ws
-	idInternal.access = &identityv1.CheckUserAccessResponse{Exists: true, IsBlock: true}
-	tok2, _ := tickets.IssueWSTicket(context.Background(), userID, time.Minute)
+	// 4. отозванная сессия после выдачи тикета -> 401
+	accessCache.revoked = true
+	tokRevoked, _ := tickets.IssueWSTicket(context.Background(), cache.WSTicketData{UserID: userID, SessionID: sessionID, TokenIATMs: time.Now().UnixMilli()}, time.Minute)
+	wsRevoked := httptest.NewRequest(http.MethodGet, "/ws?ticket="+tokRevoked, nil)
+	wsRevoked.Header.Set("Upgrade", "websocket")
 	rec = httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ws?ticket="+tok2, nil))
+	r.ServeHTTP(rec, wsRevoked)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked session WS = %d, want 401", rec.Code)
+	}
+	accessCache.revoked = false
+
+	// 5. заблокированный пользователь получает 403 при попытке открыть /ws
+	idInternal.access = &identityv1.CheckUserAccessResponse{Exists: true, IsBlock: true, SessionActive: true}
+	tok2, _ := tickets.IssueWSTicket(context.Background(), cache.WSTicketData{UserID: userID, SessionID: sessionID, TokenIATMs: time.Now().UnixMilli()}, time.Minute)
+	wsBlocked := httptest.NewRequest(http.MethodGet, "/ws?ticket="+tok2, nil)
+	wsBlocked.Header.Set("Upgrade", "websocket")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, wsBlocked)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("blocked user WS = %d, want 403", rec.Code)
+	}
+}
+
+func TestWSProxyRealUpgradeAndHijack(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	userID := uuid.NewString()
+	sessionID := uuid.NewString()
+
+	backendGotCh := make(chan string, 1)
+	wsBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") ||
+			r.Header.Get(headerInternalUserID) != userID ||
+			r.Header.Get(headerInternalSecret) != "hijack-secret" {
+			http.Error(w, "bad upstream headers", http.StatusBadRequest)
+			return
+		}
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			http.Error(w, "hijack unsupported", http.StatusInternalServerError)
+			return
+		}
+		conn, rw, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\nPING")
+		_ = rw.Flush()
+
+		buf := make([]byte, 4)
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if _, err := io.ReadFull(rw, buf); err == nil {
+			backendGotCh <- string(buf)
+		}
+	}))
+	defer wsBackend.Close()
+
+	tickets := &fakeTicketStore{tickets: make(map[string]cache.WSTicketData)}
+	accessCache := &fakeAccessCache{}
+	idInternal := &fakeIDInternal{access: &identityv1.CheckUserAccessResponse{Exists: true, IsBlock: false, SessionActive: true}}
+	notifH, err := NewNotificationsHandler(nil, idInternal, tickets, accessCache, wsBackend.URL, "hijack-secret", time.Second, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := gin.New()
+	r.Use(middleware.RequestID())
+	r.GET("/ws", notifH.ProxyWS)
+
+	gwSrv := httptest.NewServer(r)
+	defer gwSrv.Close()
+
+	tok, err := tickets.IssueWSTicket(context.Background(), cache.WSTicketData{
+		UserID:     userID,
+		SessionID:  sessionID,
+		TokenIATMs: time.Now().UnixMilli(),
+	}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rawConn, err := net.DialTimeout("tcp", gwSrv.Listener.Addr().String(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial gateway failed: %v", err)
+	}
+	defer rawConn.Close()
+	_ = rawConn.SetDeadline(time.Now().Add(3 * time.Second))
+
+	reqText := "GET /ws?ticket=" + tok + " HTTP/1.1\r\n" +
+		"Host: " + gwSrv.Listener.Addr().String() + "\r\n" +
+		"Upgrade: websocket\r\n" +
+		"Connection: Upgrade, " + headerInternalUserID + "\r\n" +
+		headerInternalUserID + ": spoofed\r\n" +
+		"\r\n"
+	if _, err := rawConn.Write([]byte(reqText)); err != nil {
+		t.Fatalf("write upgrade req: %v", err)
+	}
+
+	br := bufio.NewReader(rawConn)
+	statusLine, err := br.ReadString('\n')
+	if err != nil || !strings.Contains(statusLine, "101 Switching Protocols") {
+		t.Fatalf("expected 101 Switching Protocols, got %q err=%v", statusLine, err)
+	}
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read response headers: %v", err)
+		}
+		if line == "\r\n" {
+			break
+		}
+	}
+
+	pingBuf := make([]byte, 4)
+	if _, err := io.ReadFull(br, pingBuf); err != nil || string(pingBuf) != "PING" {
+		t.Fatalf("expected PING over hijacked tunnel, got %q err=%v", string(pingBuf), err)
+	}
+	if _, err := rawConn.Write([]byte("PONG")); err != nil {
+		t.Fatalf("write PONG: %v", err)
+	}
+
+	select {
+	case got := <-backendGotCh:
+		if got != "PONG" {
+			t.Fatalf("backend got %q, want PONG", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for PONG on upstream backend")
 	}
 }

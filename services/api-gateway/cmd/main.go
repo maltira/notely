@@ -58,6 +58,9 @@ func run() error {
 	log := logger.New(cfg.Env, "api-gateway")
 	if !strings.EqualFold(cfg.Env, "development") && !strings.EqualFold(cfg.Env, "dev") {
 		gin.SetMode(gin.ReleaseMode)
+		if strings.TrimSpace(cfg.WSInternalSecret) == "" {
+			return errors.New("WS_INTERNAL_SECRET must be set in non-development environment")
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -207,7 +210,7 @@ func run() error {
 	pubsH := handler.NewPublicationsHandler(pubClient, subInternalClient, identityInternalClient, mediaInternalClient, cfg.GRPCTimeout, log)
 	subsH := handler.NewSubscriptionsHandler(subClient, identityInternalClient, cfg.GRPCTimeout, log)
 	mediaH := handler.NewMediaHandler(mediaClient, cfg.GRPCTimeout)
-	notifH, err := handler.NewNotificationsHandler(notifClient, identityInternalClient, rdsCache, cfg.NotificationWSURL, cfg.WSInternalSecret, cfg.GRPCTimeout, log)
+	notifH, err := handler.NewNotificationsHandler(notifClient, identityInternalClient, rdsCache, rdsCache, cfg.NotificationWSURL, cfg.WSInternalSecret, cfg.GRPCTimeout, log)
 	if err != nil {
 		return fmt.Errorf("init notifications handler: %w", err)
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -24,14 +25,21 @@ import (
 )
 
 const (
-	wsTicketTTL            = 30 * time.Second
-	headerInternalUserID   = "X-Notely-User-ID"
-	headerInternalSecret   = "X-Notely-Internal-Secret"
+	wsTicketTTL          = 30 * time.Second
+	headerInternalUserID = "X-Notely-User-ID"
+	headerInternalSecret = "X-Notely-Internal-Secret"
 )
 
+type wsProxyCtxKey struct{}
+
+type wsProxyMeta struct {
+	userID    string
+	requestID string
+}
+
 type WSTicketStore interface {
-	IssueWSTicket(ctx context.Context, userID string, ttl time.Duration) (string, error)
-	ConsumeWSTicket(ctx context.Context, ticket string) (string, error)
+	IssueWSTicket(ctx context.Context, data cache.WSTicketData, ttl time.Duration) (string, error)
+	ConsumeWSTicket(ctx context.Context, ticket string) (cache.WSTicketData, error)
 }
 
 type NotificationPreferencesDTO struct {
@@ -54,19 +62,21 @@ type NotificationDTO struct {
 }
 
 type NotificationsHandler struct {
-	notifs     notificationv1.NotificationServiceClient
-	idInternal identityv1.IdentityInternalServiceClient
-	tickets    WSTicketStore
-	wsProxy    *httputil.ReverseProxy
-	wsSecret   string
-	timeout    time.Duration
-	log        *slog.Logger
+	notifs      notificationv1.NotificationServiceClient
+	idInternal  identityv1.IdentityInternalServiceClient
+	tickets     WSTicketStore
+	accessCache middleware.AccessCache
+	wsProxy     *httputil.ReverseProxy
+	wsSecret    string
+	timeout     time.Duration
+	log         *slog.Logger
 }
 
 func NewNotificationsHandler(
 	notifs notificationv1.NotificationServiceClient,
 	idInternal identityv1.IdentityInternalServiceClient,
 	tickets WSTicketStore,
+	accessCache middleware.AccessCache,
 	wsTargetURL string,
 	wsSecret string,
 	timeout time.Duration,
@@ -79,14 +89,40 @@ func NewNotificationsHandler(
 	if strings.TrimSpace(wsTargetURL) != "" {
 		parsed, err := url.Parse(wsTargetURL)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("parse ws target url: %w", err)
+		}
+		if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return nil, fmt.Errorf("invalid ws target url %q: scheme (http/https) and host are required", wsTargetURL)
+		}
+		transport := &http.Transport{
+			DialContext: (&net.Dialer{
+				Timeout:   5 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			ResponseHeaderTimeout: 10 * time.Second,
+			IdleConnTimeout:       60 * time.Second,
 		}
 		proxy = &httputil.ReverseProxy{
+			Transport: transport,
 			Rewrite: func(pr *httputil.ProxyRequest) {
 				pr.SetURL(parsed)
 				pr.Out.URL.Path = "/ws"
 				pr.Out.URL.RawQuery = ""
 				pr.Out.Host = parsed.Host
+				// убираем клиентские секреты/заголовки и выставляем аутентифицированные заголовки строго после hop-by-hop фильтрации
+				pr.Out.Header.Del("Authorization")
+				pr.Out.Header.Del("Cookie")
+				pr.Out.Header.Del(headerInternalUserID)
+				pr.Out.Header.Del(headerInternalSecret)
+				if meta, ok := pr.In.Context().Value(wsProxyCtxKey{}).(wsProxyMeta); ok {
+					pr.Out.Header.Set(headerInternalUserID, meta.userID)
+					if meta.requestID != "" {
+						pr.Out.Header.Set("X-Request-ID", meta.requestID)
+					}
+				}
+				if wsSecret != "" {
+					pr.Out.Header.Set(headerInternalSecret, wsSecret)
+				}
 			},
 			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 				logger.FromContext(r.Context(), log).Warn("websocket proxy error", slog.String("error", err.Error()))
@@ -95,13 +131,14 @@ func NewNotificationsHandler(
 		}
 	}
 	return &NotificationsHandler{
-		notifs:     notifs,
-		idInternal: idInternal,
-		tickets:    tickets,
-		wsProxy:    proxy,
-		wsSecret:   wsSecret,
-		timeout:    timeout,
-		log:        log,
+		notifs:      notifs,
+		idInternal:  idInternal,
+		tickets:     tickets,
+		accessCache: accessCache,
+		wsProxy:     proxy,
+		wsSecret:    wsSecret,
+		timeout:     timeout,
+		log:         log,
 	}, nil
 }
 
@@ -251,7 +288,12 @@ func (h *NotificationsHandler) IssueWSTicket(c *gin.Context) {
 		writeError(c, apperr.Unavailable("Сервис WebSocket-тикетов недоступен", nil))
 		return
 	}
-	ticket, err := h.tickets.IssueWSTicket(c.Request.Context(), c.GetString(middleware.CtxUserID), wsTicketTTL)
+	data := cache.WSTicketData{
+		UserID:     c.GetString(middleware.CtxUserID),
+		SessionID:  c.GetString(middleware.CtxSessionID),
+		TokenIATMs: c.GetInt64(middleware.CtxTokenIAT),
+	}
+	ticket, err := h.tickets.IssueWSTicket(c.Request.Context(), data, wsTicketTTL)
 	if err != nil {
 		writeError(c, apperr.Unavailable("Не удалось выдать тикет WebSocket", err))
 		return
@@ -268,13 +310,19 @@ func (h *NotificationsHandler) ProxyWS(c *gin.Context) {
 		return
 	}
 
+	// проверяем заголовок Upgrade до сжигания одноразового тикета
+	if !strings.EqualFold(c.GetHeader("Upgrade"), "websocket") {
+		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Ожидается WebSocket Upgrade запрос"))
+		return
+	}
+
 	ticket := strings.TrimSpace(c.Query("ticket"))
 	if ticket == "" {
 		writeError(c, apperr.Unauthenticated(apperr.ReasonUnauthorized, "Требуется одноразовый WS-тикет"))
 		return
 	}
 
-	userID, err := h.tickets.ConsumeWSTicket(c.Request.Context(), ticket)
+	td, err := h.tickets.ConsumeWSTicket(c.Request.Context(), ticket)
 	if err != nil {
 		if errors.Is(err, cache.ErrInvalidWSTicket) {
 			writeError(c, apperr.Unauthenticated(apperr.ReasonUnauthorized, "Недействительный или истёкший WS-тикет"))
@@ -284,36 +332,67 @@ func (h *NotificationsHandler) ProxyWS(c *gin.Context) {
 		return
 	}
 
-	if h.idInternal != nil {
+	if err := h.verifyTicketSession(c, td); err != nil {
+		writeError(c, err)
+		return
+	}
+
+	proxyCtx := context.WithValue(c.Request.Context(), wsProxyCtxKey{}, wsProxyMeta{
+		userID:    td.UserID,
+		requestID: logger.RequestIDFromContext(c.Request.Context()),
+	})
+	h.wsProxy.ServeHTTP(&wsResponseWriter{rw: c.Writer}, c.Request.WithContext(proxyCtx))
+}
+
+func (h *NotificationsHandler) verifyTicketSession(c *gin.Context, td cache.WSTicketData) error {
+	var st *cache.AccessState
+	checkSessionInDB := h.accessCache == nil
+
+	if h.accessCache != nil {
+		revoked, cached, err := h.accessCache.CheckAccessAndRevocation(c.Request.Context(), td.UserID, td.SessionID, td.TokenIATMs)
+		if err != nil {
+			logger.FromContext(c.Request.Context(), h.log).Warn("redis ws ticket revocation check failed, falling back to identity-service",
+				slog.String("user_id", td.UserID),
+				slog.String("error", err.Error()),
+			)
+			checkSessionInDB = true
+		} else {
+			if revoked {
+				return apperr.Unauthenticated(apperr.ReasonUnauthorized, "Сессия была завершена")
+			}
+			st = cached
+		}
+	}
+
+	if st == nil && h.idInternal != nil {
 		ctx, cancel := grpcCtx(c, h.timeout)
-		access, err := h.idInternal.CheckUserAccess(ctx, &identityv1.CheckUserAccessRequest{UserId: userID})
+		req := &identityv1.CheckUserAccessRequest{UserId: td.UserID}
+		if checkSessionInDB && td.SessionID != "" {
+			req.SessionId = td.SessionID
+		}
+		access, err := h.idInternal.CheckUserAccess(ctx, req)
 		cancel()
 		if err != nil {
-			writeError(c, err)
-			return
+			return err
 		}
-		if !access.GetExists() {
-			writeError(c, apperr.Unauthenticated(apperr.ReasonUnauthorized, "Пользователь не найден"))
-			return
+		if checkSessionInDB && td.SessionID != "" && access.GetExists() && !access.GetSessionActive() {
+			return apperr.Unauthenticated(apperr.ReasonUnauthorized, "Сессия была завершена")
 		}
-		if access.GetIsBlock() {
-			writeError(c, apperr.PermissionDenied(apperr.ReasonUserBlocked, "Пользователь заблокирован"))
-			return
+		st = &cache.AccessState{
+			Exists:  access.GetExists(),
+			IsBlock: access.GetIsBlock(),
 		}
 	}
 
-	// вырезаем любые внешние внутренние заголовки и проставляем аутентифицированный user_id
-	c.Request.Header.Del(headerInternalUserID)
-	c.Request.Header.Del(headerInternalSecret)
-	c.Request.Header.Set(headerInternalUserID, userID)
-	if h.wsSecret != "" {
-		c.Request.Header.Set(headerInternalSecret, h.wsSecret)
+	if st != nil {
+		if !st.Exists {
+			return apperr.Unauthenticated(apperr.ReasonUnauthorized, "Пользователь не найден")
+		}
+		if st.IsBlock {
+			return apperr.PermissionDenied(apperr.ReasonUserBlocked, "Пользователь заблокирован")
+		}
 	}
-	if reqID := logger.RequestIDFromContext(c.Request.Context()); reqID != "" {
-		c.Request.Header.Set("X-Request-ID", reqID)
-	}
-
-	h.wsProxy.ServeHTTP(&wsResponseWriter{rw: c.Writer}, c.Request)
+	return nil
 }
 
 // wsResponseWriter пробрасывает Hijack/Flush к gin.ResponseWriter без устаревшего http.CloseNotifier,

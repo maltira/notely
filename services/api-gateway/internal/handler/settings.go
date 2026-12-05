@@ -56,7 +56,7 @@ func (h *SettingsHandler) GetAll(c *gin.Context) {
 		wg       sync.WaitGroup
 		profResp *identityv1.GetProfileResponse
 		profErr  error
-		prefsDTO = mapNotificationPreferences(nil)
+		prefsDTO *NotificationPreferencesDTO
 	)
 
 	wg.Add(1)
@@ -74,7 +74,8 @@ func (h *SettingsHandler) GetAll(c *gin.Context) {
 				logger.FromContext(ctx, h.log).Warn("failed to fetch notification preferences for settings", slog.String("error", nErr.Error()))
 				return
 			}
-			prefsDTO = mapNotificationPreferences(nResp.GetPreferences())
+			mapped := mapNotificationPreferences(nResp.GetPreferences())
+			prefsDTO = &mapped
 		}()
 	}
 	wg.Wait()
