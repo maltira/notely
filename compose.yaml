@@ -379,6 +379,46 @@ services:
     networks:
       - notely-network
 
+  notification-service:
+    build:
+      context: .
+      dockerfile: services/notification-service/Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+        GOSUMDB: ${GOSUMDB:-sum.golang.org}
+    container_name: notely-notification
+    restart: unless-stopped
+    environment:
+      ENV: ${ENV:-development}
+      GRPC_PORT: ${NOTIFICATION_GRPC_PORT:-8004}
+      WS_PORT: ${NOTIFICATION_WS_PORT:-8014}
+      DATABASE_URL: postgres://${NOTIFICATION_DB_USER:-notification_user}:${NOTIFICATION_DB_PASS:-notification_dev_pass}@postgres:5432/${NOTIFICATION_DB_NAME:-notification_db}?sslmode=disable
+      KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:29092}
+      KAFKA_CONSUMER_GROUP: notification-service
+      SUBSCRIPTION_ADDR: subscription-service:${SUBSCRIPTION_PORT:-8003}
+      IDENTITY_ADDR: identity-service:${IDENTITY_PORT:-8001}
+      GRPC_TIMEOUT: ${GRPC_TIMEOUT:-5s}
+      WS_INTERNAL_SECRET: ${WS_INTERNAL_SECRET:-notely-dev-ws-internal-secret}
+    healthcheck:
+      test: ["CMD", "./notification", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+      identity-service:
+        condition: service_healthy
+      subscription-service:
+        condition: service_healthy
+    networks:
+      - notely-network
+
   api-gateway:
     build:
       context: .
@@ -394,7 +434,10 @@ services:
       IDENTITY_ADDR: identity-service:${IDENTITY_PORT:-8001}
       PUBLICATION_ADDR: publication-service:${PUBLICATION_PORT:-8002}
       SUBSCRIPTION_ADDR: subscription-service:${SUBSCRIPTION_PORT:-8003}
+      NOTIFICATION_GRPC_ADDR: notification-service:${NOTIFICATION_GRPC_PORT:-8004}
+      NOTIFICATION_WS_URL: http://notification-service:${NOTIFICATION_WS_PORT:-8014}
       MEDIA_ADDR: media-service:${MEDIA_PORT:-8005}
+      WS_INTERNAL_SECRET: ${WS_INTERNAL_SECRET:-notely-dev-ws-internal-secret}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       JWT_SECRET: ${JWT_SECRET:-change-me-dev-secret-at-least-32-bytes-long}
       GRPC_TIMEOUT: ${GRPC_TIMEOUT:-5s}
@@ -419,6 +462,8 @@ services:
       subscription-service:
         condition: service_healthy
       media-service:
+        condition: service_healthy
+      notification-service:
         condition: service_healthy
     networks:
       - notely-network

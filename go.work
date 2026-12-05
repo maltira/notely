@@ -6,6 +6,7 @@ use (
 	./services/api-gateway
 	./services/identity-service
 	./services/media-service
+	./services/notification-service
 	./services/publication-service
 	./services/subscription-service
 )

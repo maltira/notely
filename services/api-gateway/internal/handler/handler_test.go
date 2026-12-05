@@ -16,8 +16,10 @@ import (
 	"github.com/maltira/notely/pkg/apperr"
 	identityv1 "github.com/maltira/notely/proto/gen/go/identity/v1"
 	mediav1 "github.com/maltira/notely/proto/gen/go/media/v1"
+	notificationv1 "github.com/maltira/notely/proto/gen/go/notification/v1"
 	publicationv1 "github.com/maltira/notely/proto/gen/go/publication/v1"
 	subscriptionv1 "github.com/maltira/notely/proto/gen/go/subscription/v1"
+	"github.com/maltira/notely/services/api-gateway/internal/cache"
 	"github.com/maltira/notely/services/api-gateway/internal/middleware"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -31,6 +33,10 @@ type fakeIdentityClient struct {
 	enable2FAFn     func(req *identityv1.EnableTwoFactorRequest) error
 	disable2FAFn    func(req *identityv1.DisableTwoFactorRequest) (*identityv1.DisableTwoFactorResponse, error)
 	updateProfileFn func(req *identityv1.UpdateProfileRequest) (*identityv1.UpdateProfileResponse, error)
+}
+
+func (f *fakeIdentityClient) GetProfile(_ context.Context, req *identityv1.GetProfileRequest, _ ...grpc.CallOption) (*identityv1.GetProfileResponse, error) {
+	return &identityv1.GetProfileResponse{User: &identityv1.User{Id: req.GetUserId(), Name: "Me"}}, nil
 }
 
 func (f *fakeIdentityClient) UpdateProfile(_ context.Context, req *identityv1.UpdateProfileRequest, _ ...grpc.CallOption) (*identityv1.UpdateProfileResponse, error) {
@@ -230,7 +236,7 @@ func TestSettingsUUIDAndTwoFactorHandlers(t *testing.T) {
 			return &identityv1.DisableTwoFactorResponse{CodeSent: false}, nil
 		},
 	}
-	h := NewSettingsHandler(client, nil, time.Second, "development", nil)
+	h := NewSettingsHandler(client, nil, nil, time.Second, "development", nil)
 	r := gin.New()
 	r.Use(middleware.RequestID(), func(c *gin.Context) {
 		c.Set(middleware.CtxUserID, uuid.NewString())
@@ -511,7 +517,7 @@ func TestMediaUploadAndProfileAndPublicationAttachDetach(t *testing.T) {
 			}, nil
 		},
 	}
-	settingsH := NewSettingsHandler(idCli, mediaInt, time.Second, "development", nil)
+	settingsH := NewSettingsHandler(idCli, mediaInt, nil, time.Second, "development", nil)
 
 	pubCli := &fakePubClient{
 		updateResp: &publicationv1.UpdatePublicationResponse{
@@ -644,5 +650,152 @@ func TestMediaUploadAndProfileAndPublicationAttachDetach(t *testing.T) {
 	}
 	if len(pubCli.deletedIDs) != 1 {
 		t.Fatalf("expected compensation DeletePublication, deletedIDs=%v", pubCli.deletedIDs)
+	}
+}
+
+type fakeNotifClient struct {
+	notificationv1.NotificationServiceClient
+	prefs *notificationv1.NotificationPreferences
+	items []*notificationv1.Notification
+}
+
+func (f *fakeNotifClient) GetPreferences(_ context.Context, _ *notificationv1.GetPreferencesRequest, _ ...grpc.CallOption) (*notificationv1.GetPreferencesResponse, error) {
+	return &notificationv1.GetPreferencesResponse{Preferences: f.prefs}, nil
+}
+
+func (f *fakeNotifClient) ListNotifications(_ context.Context, _ *notificationv1.ListNotificationsRequest, _ ...grpc.CallOption) (*notificationv1.ListNotificationsResponse, error) {
+	return &notificationv1.ListNotificationsResponse{
+		Notifications: f.items,
+		UnreadCount:   int64(len(f.items)),
+	}, nil
+}
+
+type fakeTicketStore struct {
+	tickets map[string]string
+}
+
+func (f *fakeTicketStore) IssueWSTicket(_ context.Context, userID string, _ time.Duration) (string, error) {
+	tok := "ticket-" + userID
+	f.tickets[tok] = userID
+	return tok, nil
+}
+
+func (f *fakeTicketStore) ConsumeWSTicket(_ context.Context, ticket string) (string, error) {
+	uid, ok := f.tickets[ticket]
+	if !ok {
+		return "", cache.ErrInvalidWSTicket
+	}
+	delete(f.tickets, ticket)
+	return uid, nil
+}
+
+func (f *fakeIDInternal) GetUsersByIDs(_ context.Context, req *identityv1.GetUsersByIDsRequest, _ ...grpc.CallOption) (*identityv1.GetUsersByIDsResponse, error) {
+	out := make(map[string]*identityv1.UserSummary, len(req.GetUserIds()))
+	for _, id := range req.GetUserIds() {
+		out[id] = &identityv1.UserSummary{Id: id, Name: "Actor Name"}
+	}
+	return &identityv1.GetUsersByIDsResponse{Users: out}, nil
+}
+
+func TestNotificationsSettingsAggregationAndWSTicketProxy(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	userID := uuid.NewString()
+	actorID := uuid.NewString()
+	entityID := uuid.NewString()
+
+	notifCli := &fakeNotifClient{
+		prefs: &notificationv1.NotificationPreferences{
+			OnNewSubscriber:        true,
+			OnNewPublication:       false,
+			OnPublicationFavorited: true,
+			SoundEnabled:           false,
+		},
+		items: []*notificationv1.Notification{
+			{
+				Id:          uuid.NewString(),
+				RecipientId: userID,
+				ActorId:     actorID,
+				Type:        notificationv1.NotificationType_NOTIFICATION_TYPE_NEW_SUBSCRIBER,
+				EntityId:    entityID,
+				PayloadJson: []byte(`{}`),
+			},
+		},
+	}
+
+	var gotInternalUID, gotInternalSecret string
+	wsBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotInternalUID = r.Header.Get(headerInternalUserID)
+		gotInternalSecret = r.Header.Get(headerInternalSecret)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer wsBackend.Close()
+
+	tickets := &fakeTicketStore{tickets: make(map[string]string)}
+	idInternal := &fakeIDInternal{access: &identityv1.CheckUserAccessResponse{Exists: true, IsBlock: false}}
+
+	settingsH := NewSettingsHandler(&fakeIdentityClient{}, nil, notifCli, time.Second, "development", nil)
+	notifH, err := NewNotificationsHandler(notifCli, idInternal, tickets, wsBackend.URL, "secret-123", time.Second, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := gin.New()
+	r.Use(middleware.RequestID(), func(c *gin.Context) {
+		c.Set(middleware.CtxUserID, userID)
+		c.Next()
+	})
+	r.GET("/settings", settingsH.GetAll)
+	r.GET("/notifications", notifH.ListNotifications)
+	r.POST("/ws/ticket", notifH.IssueWSTicket)
+	r.GET("/ws", notifH.ProxyWS)
+
+	// 1. GET /settings агрегирует профиль + notification_preferences
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/settings", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"notification_preferences"`) || !strings.Contains(rec.Body.String(), `"sound_enabled":false`) {
+		t.Fatalf("GET /settings unexpected: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. GET /notifications обогащает actor из identity-service
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/notifications", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"Actor Name"`) {
+		t.Fatalf("GET /notifications unexpected: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Одноразовый WS-тикет: выдача -> 1-й вход проксируется с X-Notely-User-ID -> повторный вход получает 401
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/ws/ticket", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /ws/ticket = %d, want 200", rec.Code)
+	}
+	var tResp map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &tResp); err != nil {
+		t.Fatal(err)
+	}
+	tok := tResp["ticket"].(string)
+
+	wsReq := httptest.NewRequest(http.MethodGet, "/ws?ticket="+tok, nil)
+	// попытка подменить заголовок снаружи должна вырезаться
+	wsReq.Header.Set(headerInternalUserID, "spoofed-id")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, wsReq)
+	if rec.Code != http.StatusOK || gotInternalUID != userID || gotInternalSecret != "secret-123" {
+		t.Fatalf("WS proxy failed: code=%d uid=%q secret=%q", rec.Code, gotInternalUID, gotInternalSecret)
+	}
+
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ws?ticket="+tok, nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("reused WS ticket = %d, want 401", rec.Code)
+	}
+
+	// 4. Заблокированный пользователь получает 403 при попытке открыть /ws
+	idInternal.access = &identityv1.CheckUserAccessResponse{Exists: true, IsBlock: true}
+	tok2, _ := tickets.IssueWSTicket(context.Background(), userID, time.Minute)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ws?ticket="+tok2, nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("blocked user WS = %d, want 403", rec.Code)
 	}
 }
