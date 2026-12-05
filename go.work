@@ -5,6 +5,7 @@ use (
 	./proto
 	./services/api-gateway
 	./services/identity-service
+	./services/media-service
 	./services/publication-service
 	./services/subscription-service
 )

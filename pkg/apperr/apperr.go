@@ -67,6 +67,13 @@ func InvalidArgument(reason, message string) *Error {
 	return &Error{HTTPStatus: http.StatusBadRequest, GRPCCode: codes.InvalidArgument, Reason: reason, Message: message}
 }
 
+func PayloadTooLarge(reason, message string) *Error {
+	if reason == "" {
+		reason = ReasonMediaTooLarge
+	}
+	return &Error{HTTPStatus: http.StatusRequestEntityTooLarge, GRPCCode: codes.InvalidArgument, Reason: reason, Message: message}
+}
+
 func Unauthenticated(reason, message string) *Error {
 	if reason == "" {
 		reason = ReasonUnauthorized
@@ -163,6 +170,9 @@ func FromGRPC(err error) *Error {
 	}
 
 	httpStatus := grpcCodeToHTTP(st.Code())
+	if reason == ReasonMediaTooLarge {
+		httpStatus = http.StatusRequestEntityTooLarge
+	}
 	msg := st.Message()
 	if httpStatus >= http.StatusInternalServerError && st.Code() == codes.Internal {
 		msg = "Внутренняя ошибка сервера"

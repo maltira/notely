@@ -13,6 +13,7 @@ import (
 	"github.com/maltira/notely/pkg/apperr"
 	"github.com/maltira/notely/pkg/logger"
 	identityv1 "github.com/maltira/notely/proto/gen/go/identity/v1"
+	mediav1 "github.com/maltira/notely/proto/gen/go/media/v1"
 	publicationv1 "github.com/maltira/notely/proto/gen/go/publication/v1"
 	subscriptionv1 "github.com/maltira/notely/proto/gen/go/subscription/v1"
 	"github.com/maltira/notely/services/api-gateway/internal/middleware"
@@ -66,17 +67,19 @@ type CategoryGroupDTO struct {
 }
 
 type PublicationsHandler struct {
-	pubs        publicationv1.PublicationServiceClient
-	subInternal subscriptionv1.SubscriptionInternalServiceClient
-	idInternal  identityv1.IdentityInternalServiceClient
-	timeout     time.Duration
-	log         *slog.Logger
+	pubs          publicationv1.PublicationServiceClient
+	subInternal   subscriptionv1.SubscriptionInternalServiceClient
+	idInternal    identityv1.IdentityInternalServiceClient
+	mediaInternal mediav1.MediaInternalServiceClient
+	timeout       time.Duration
+	log           *slog.Logger
 }
 
 func NewPublicationsHandler(
 	pubs publicationv1.PublicationServiceClient,
 	subInternal subscriptionv1.SubscriptionInternalServiceClient,
 	idInternal identityv1.IdentityInternalServiceClient,
+	mediaInternal mediav1.MediaInternalServiceClient,
 	timeout time.Duration,
 	log *slog.Logger,
 ) *PublicationsHandler {
@@ -84,11 +87,12 @@ func NewPublicationsHandler(
 		log = slog.Default()
 	}
 	return &PublicationsHandler{
-		pubs:        pubs,
-		subInternal: subInternal,
-		idInternal:  idInternal,
-		timeout:     timeout,
-		log:         log,
+		pubs:          pubs,
+		subInternal:   subInternal,
+		idInternal:    idInternal,
+		mediaInternal: mediaInternal,
+		timeout:       timeout,
+		log:           log,
 	}
 }
 
@@ -301,8 +305,37 @@ func (h *PublicationsHandler) CreatePublication(c *gin.Context) {
 		return
 	}
 
+	pub := resp.GetPublication()
+	if h.mediaInternal != nil && len(pub.GetMediaIds()) > 0 {
+		mediaCtx, mediaCancel := grpcCtx(c, h.timeout)
+		_, attachErr := h.mediaInternal.AttachMedia(mediaCtx, &mediav1.AttachMediaRequest{
+			OwnerId:       pub.GetUserId(),
+			EntityOwnerId: pub.GetUserId(),
+			EntityId:      pub.GetId(),
+			Purpose:       mediav1.MediaPurpose_MEDIA_PURPOSE_PUBLICATION,
+			MediaIds:      pub.GetMediaIds(),
+		})
+		mediaCancel()
+		if attachErr != nil {
+			// компенсируем создание публикации при невалидных или чужих media_ids
+			delCtx, delCancel := grpcCtx(c, h.timeout)
+			if _, delErr := h.pubs.DeletePublication(delCtx, &publicationv1.DeletePublicationRequest{
+				Id:      pub.GetId(),
+				ActorId: pub.GetUserId(),
+			}); delErr != nil {
+				logger.FromContext(delCtx, h.log).Error("failed to compensate publication after attach media error",
+					slog.String("publication_id", pub.GetId()),
+					slog.String("error", delErr.Error()),
+				)
+			}
+			delCancel()
+			writeError(c, attachErr)
+			return
+		}
+	}
+
 	// только что созданная публикация не может быть в избранном, пропускаем лишний CheckFavoritesBatch
-	items := h.enrichPublications(ctx, []*publicationv1.Publication{resp.GetPublication()}, "", false)
+	items := h.enrichPublications(ctx, []*publicationv1.Publication{pub}, "", false)
 	c.JSON(http.StatusCreated, gin.H{"publication": items[0]})
 }
 
@@ -357,8 +390,41 @@ func (h *PublicationsHandler) UpdatePublication(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	// TODO: на этапе 4 вызывать MediaInternalService.AttachMedia / DetachMedia для resp.GetDetachedMediaIds()
-	items := h.enrichPublications(ctx, []*publicationv1.Publication{resp.GetPublication()}, c.GetString(middleware.CtxUserID), false)
+	pub := resp.GetPublication()
+	actorID := c.GetString(middleware.CtxUserID)
+	if h.mediaInternal != nil {
+		if req.MediaIDs != nil && len(pub.GetMediaIds()) > 0 {
+			attachCtx, attachCancel := grpcCtx(c, h.timeout)
+			_, attachErr := h.mediaInternal.AttachMedia(attachCtx, &mediav1.AttachMediaRequest{
+				OwnerId:       actorID,
+				EntityOwnerId: pub.GetUserId(),
+				EntityId:      pub.GetId(),
+				Purpose:       mediav1.MediaPurpose_MEDIA_PURPOSE_PUBLICATION,
+				MediaIds:      pub.GetMediaIds(),
+			})
+			attachCancel()
+			if attachErr != nil {
+				writeError(c, attachErr)
+				return
+			}
+		}
+		if detached := resp.GetDetachedMediaIds(); len(detached) > 0 {
+			detachCtx, detachCancel := grpcCtx(c, h.timeout)
+			if _, err := h.mediaInternal.DetachMedia(detachCtx, &mediav1.DetachMediaRequest{
+				OwnerId:  pub.GetUserId(),
+				EntityId: pub.GetId(),
+				Purpose:  mediav1.MediaPurpose_MEDIA_PURPOSE_PUBLICATION,
+				MediaIds: detached,
+			}); err != nil {
+				logger.FromContext(detachCtx, h.log).Warn("failed to detach removed publication media",
+					slog.String("publication_id", pub.GetId()),
+					slog.String("error", err.Error()),
+				)
+			}
+			detachCancel()
+		}
+	}
+	items := h.enrichPublications(ctx, []*publicationv1.Publication{pub}, actorID, false)
 	c.JSON(http.StatusOK, gin.H{"publication": items[0]})
 }
 

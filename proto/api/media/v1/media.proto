@@ -43,13 +43,19 @@ message AttachMediaRequest {
   string owner_id = 1;
   string entity_id = 2;
   repeated string media_ids = 3;
+  MediaPurpose purpose = 4;
+  string entity_owner_id = 5;
 }
 
-message AttachMediaResponse {}
+message AttachMediaResponse {
+  map<string, string> urls = 1;
+}
 
 message DetachMediaRequest {
   string owner_id = 1;
   repeated string media_ids = 2;
+  string entity_id = 3;
+  MediaPurpose purpose = 4;
 }
 
 message DetachMediaResponse {}

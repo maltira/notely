@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -8,18 +9,31 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/maltira/notely/pkg/apperr"
+	"github.com/maltira/notely/pkg/logger"
 	identityv1 "github.com/maltira/notely/proto/gen/go/identity/v1"
+	mediav1 "github.com/maltira/notely/proto/gen/go/media/v1"
 	"github.com/maltira/notely/services/api-gateway/internal/middleware"
 )
 
 type SettingsHandler struct {
-	identity identityv1.IdentityServiceClient
-	timeout  time.Duration
-	env      string
+	identity      identityv1.IdentityServiceClient
+	mediaInternal mediav1.MediaInternalServiceClient
+	timeout       time.Duration
+	env           string
+	log           *slog.Logger
 }
 
-func NewSettingsHandler(identity identityv1.IdentityServiceClient, timeout time.Duration, env string) *SettingsHandler {
-	return &SettingsHandler{identity: identity, timeout: timeout, env: env}
+func NewSettingsHandler(identity identityv1.IdentityServiceClient, mediaInternal mediav1.MediaInternalServiceClient, timeout time.Duration, env string, log *slog.Logger) *SettingsHandler {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &SettingsHandler{
+		identity:      identity,
+		mediaInternal: mediaInternal,
+		timeout:       timeout,
+		env:           env,
+		log:           log,
+	}
 }
 
 func (h *SettingsHandler) GetAll(c *gin.Context) {
@@ -51,18 +65,63 @@ func (h *SettingsHandler) UpdateProfile(c *gin.Context) {
 		writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректные данные профиля"))
 		return
 	}
+	var newAvatarMediaID string
 	if req.AvatarMediaID != nil && strings.TrimSpace(*req.AvatarMediaID) != "" {
-		if _, err := uuid.Parse(strings.TrimSpace(*req.AvatarMediaID)); err != nil {
+		parsed, err := uuid.Parse(strings.TrimSpace(*req.AvatarMediaID))
+		if err != nil {
 			writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Некорректный UUID в поле avatar_media_id"))
 			return
 		}
+		newAvatarMediaID = parsed.String()
+		req.AvatarMediaID = &newAvatarMediaID
+	}
+
+	// запрещаем подставлять управляемый /media/... URL без соответствующего avatar_media_id
+	if req.AvatarURL != nil {
+		trimmedURL := strings.TrimSpace(*req.AvatarURL)
+		if trimmedURL == "" && newAvatarMediaID != "" {
+			writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Нельзя указать avatar_media_id при очистке avatar_url"))
+			return
+		}
+		if strings.HasPrefix(trimmedURL, "/media/") && newAvatarMediaID == "" {
+			writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Для загруженного аватара необходимо указать avatar_media_id"))
+			return
+		}
+	}
+
+	userID := c.GetString(middleware.CtxUserID)
+	// привязываем и проверяем новый аватар ДО сохранения в identity-service, чтобы отсечь чужой/неверный purpose и сверить URL
+	if newAvatarMediaID != "" && h.mediaInternal != nil {
+		attachCtx, attachCancel := grpcCtx(c, h.timeout)
+		attachResp, err := h.mediaInternal.AttachMedia(attachCtx, &mediav1.AttachMediaRequest{
+			OwnerId:       userID,
+			EntityOwnerId: userID,
+			EntityId:      userID,
+			Purpose:       mediav1.MediaPurpose_MEDIA_PURPOSE_AVATAR,
+			MediaIds:      []string{newAvatarMediaID},
+		})
+		attachCancel()
+		if err != nil {
+			writeError(c, err)
+			return
+		}
+		canonicalURL := attachResp.GetUrls()[newAvatarMediaID]
+		if canonicalURL == "" {
+			writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "Медиафайл аватара недоступен"))
+			return
+		}
+		if req.AvatarURL != nil && strings.TrimSpace(*req.AvatarURL) != canonicalURL {
+			writeError(c, apperr.InvalidArgument(apperr.ReasonInvalidArgument, "avatar_url не соответствует указанному avatar_media_id"))
+			return
+		}
+		req.AvatarURL = &canonicalURL
 	}
 
 	ctx, cancel := grpcCtx(c, h.timeout)
 	defer cancel()
 
 	resp, err := h.identity.UpdateProfile(ctx, &identityv1.UpdateProfileRequest{
-		UserId:        c.GetString(middleware.CtxUserID),
+		UserId:        userID,
 		Name:          req.Name,
 		Description:   req.Description,
 		AvatarUrl:     req.AvatarURL,
@@ -72,7 +131,22 @@ func (h *SettingsHandler) UpdateProfile(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	// TODO: на этапе 4 вызывать MediaInternalService.AttachMedia и DetachMedia для resp.PreviousAvatarMediaId
+
+	if prev := resp.GetPreviousAvatarMediaId(); prev != "" && prev != newAvatarMediaID && h.mediaInternal != nil {
+		detachCtx, detachCancel := grpcCtx(c, h.timeout)
+		if _, err := h.mediaInternal.DetachMedia(detachCtx, &mediav1.DetachMediaRequest{
+			OwnerId:  userID,
+			EntityId: userID,
+			Purpose:  mediav1.MediaPurpose_MEDIA_PURPOSE_AVATAR,
+			MediaIds: []string{prev},
+		}); err != nil {
+			logger.FromContext(detachCtx, h.log).Warn("failed to detach previous avatar media",
+				slog.String("media_id", prev),
+				slog.String("error", err.Error()),
+			)
+		}
+		detachCancel()
+	}
 	c.JSON(http.StatusOK, gin.H{"user": mapUser(resp.GetUser(), true)})
 }
 

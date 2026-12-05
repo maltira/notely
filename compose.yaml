@@ -337,6 +337,48 @@ services:
     networks:
       - notely-network
 
+  media-service:
+    build:
+      context: .
+      dockerfile: services/media-service/Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+        GOSUMDB: ${GOSUMDB:-sum.golang.org}
+    container_name: notely-media
+    restart: unless-stopped
+    environment:
+      ENV: ${ENV:-development}
+      PORT: ${MEDIA_PORT:-8005}
+      DATABASE_URL: postgres://${MEDIA_DB_USER:-media_user}:${MEDIA_DB_PASS:-media_dev_pass}@postgres:5432/${MEDIA_DB_NAME:-media_db}?sslmode=disable
+      KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:29092}
+      KAFKA_CONSUMER_GROUP: media-service
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-notely_minio}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-notely_minio_dev_pass}
+      MINIO_USE_SSL: "false"
+      MINIO_AVATARS_BUCKET: ${MINIO_AVATARS_BUCKET:-avatars}
+      MINIO_PUBLICATIONS_BUCKET: ${MINIO_PUBLICATIONS_BUCKET:-publications}
+      PUBLIC_MEDIA_PREFIX: /media
+      PENDING_MEDIA_TTL: ${PENDING_MEDIA_TTL:-24h}
+      CLEANUP_INTERVAL: ${CLEANUP_INTERVAL:-1h}
+    healthcheck:
+      test: ["CMD", "./media", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+    networks:
+      - notely-network
+
   api-gateway:
     build:
       context: .
@@ -352,6 +394,7 @@ services:
       IDENTITY_ADDR: identity-service:${IDENTITY_PORT:-8001}
       PUBLICATION_ADDR: publication-service:${PUBLICATION_PORT:-8002}
       SUBSCRIPTION_ADDR: subscription-service:${SUBSCRIPTION_PORT:-8003}
+      MEDIA_ADDR: media-service:${MEDIA_PORT:-8005}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       JWT_SECRET: ${JWT_SECRET:-change-me-dev-secret-at-least-32-bytes-long}
       GRPC_TIMEOUT: ${GRPC_TIMEOUT:-5s}
@@ -374,6 +417,8 @@ services:
       publication-service:
         condition: service_healthy
       subscription-service:
+        condition: service_healthy
+      media-service:
         condition: service_healthy
     networks:
       - notely-network

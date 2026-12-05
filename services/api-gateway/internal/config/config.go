@@ -12,6 +12,7 @@ type Config struct {
 	IdentityAddr       string        `env:"IDENTITY_ADDR" envDefault:"identity-service:8001"`
 	PublicationAddr    string        `env:"PUBLICATION_ADDR" envDefault:"publication-service:8002"`
 	SubscriptionAddr   string        `env:"SUBSCRIPTION_ADDR" envDefault:"subscription-service:8003"`
+	MediaAddr          string        `env:"MEDIA_ADDR" envDefault:"media-service:8005"`
 	RedisURL           string        `env:"REDIS_URL,required"`
 	JWTSecret          string        `env:"JWT_SECRET,required"`
 	GRPCTimeout        time.Duration `env:"GRPC_TIMEOUT" envDefault:"5s"`

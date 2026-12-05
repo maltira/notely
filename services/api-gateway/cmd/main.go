@@ -20,6 +20,7 @@ import (
 	pkgjwt "github.com/maltira/notely/pkg/jwt"
 	"github.com/maltira/notely/pkg/logger"
 	identityv1 "github.com/maltira/notely/proto/gen/go/identity/v1"
+	mediav1 "github.com/maltira/notely/proto/gen/go/media/v1"
 	publicationv1 "github.com/maltira/notely/proto/gen/go/publication/v1"
 	subscriptionv1 "github.com/maltira/notely/proto/gen/go/subscription/v1"
 	"github.com/maltira/notely/services/api-gateway/internal/cache"
@@ -118,6 +119,20 @@ func run() error {
 	subInternalClient := subscriptionv1.NewSubscriptionInternalServiceClient(subConn)
 	subHealthClient := healthpb.NewHealthClient(subConn)
 
+	mediaConn, err := grpc.NewClient(
+		cfg.MediaAddr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithUnaryInterceptor(grpcutil.UnaryClientInterceptor()),
+		grpc.WithDefaultCallOptions(grpc.MaxCallSendMsgSize(12*1024*1024)),
+	)
+	if err != nil {
+		return fmt.Errorf("init media grpc client: %w", err)
+	}
+	defer func() { _ = mediaConn.Close() }()
+	mediaClient := mediav1.NewMediaServiceClient(mediaConn)
+	mediaInternalClient := mediav1.NewMediaInternalServiceClient(mediaConn)
+	mediaHealthClient := healthpb.NewHealthClient(mediaConn)
+
 	jwtMgr, err := pkgjwt.NewManager(cfg.JWTSecret, 15*time.Minute)
 	if err != nil {
 		return fmt.Errorf("init jwt manager: %w", err)
@@ -131,7 +146,8 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("invalid RATE_LIMIT_WRITE: %w", err)
 	}
-	if _, _, err := pkgconfig.ParseRateLimit(cfg.RateLimitUpload); err != nil {
+	uploadLimit, uploadWindow, err := pkgconfig.ParseRateLimit(cfg.RateLimitUpload)
+	if err != nil {
 		return fmt.Errorf("invalid RATE_LIMIT_UPLOAD: %w", err)
 	}
 
@@ -164,6 +180,7 @@ func run() error {
 	checker.Add("identity-service", grpcHealthCheck(identityHealthClient))
 	checker.Add("publication-service", grpcHealthCheck(pubHealthClient))
 	checker.Add("subscription-service", grpcHealthCheck(subHealthClient))
+	checker.Add("media-service", grpcHealthCheck(mediaHealthClient))
 	router.GET("/healthz", gin.WrapF(checker.HealthzHandler()))
 	router.GET("/readyz", gin.WrapF(checker.ReadyzHandler()))
 	if strings.EqualFold(cfg.Env, "development") || strings.EqualFold(cfg.Env, "dev") {
@@ -171,10 +188,11 @@ func run() error {
 	}
 
 	authH := handler.NewAuthHandler(identityClient, cfg.GRPCTimeout, cfg.Env)
-	settingsH := handler.NewSettingsHandler(identityClient, cfg.GRPCTimeout, cfg.Env)
+	settingsH := handler.NewSettingsHandler(identityClient, mediaInternalClient, cfg.GRPCTimeout, cfg.Env, log)
 	usersH := handler.NewUsersHandler(identityClient, subClient, cfg.GRPCTimeout, log)
-	pubsH := handler.NewPublicationsHandler(pubClient, subInternalClient, identityInternalClient, cfg.GRPCTimeout, log)
+	pubsH := handler.NewPublicationsHandler(pubClient, subInternalClient, identityInternalClient, mediaInternalClient, cfg.GRPCTimeout, log)
 	subsH := handler.NewSubscriptionsHandler(subClient, identityInternalClient, cfg.GRPCTimeout, log)
+	mediaH := handler.NewMediaHandler(mediaClient, cfg.GRPCTimeout)
 
 	optAuthMW := middleware.OptionalAuth(jwtMgr)
 	optActiveMW := middleware.OptionalActiveUser(rdsCache, identityInternalClient, cfg.GRPCTimeout, log)
@@ -183,6 +201,7 @@ func run() error {
 	originMW := middleware.CheckOrigin(origins)
 	apiRateMW := middleware.UserRateLimit(rdsCache, "api", apiLimit, apiWindow, log)
 	writeRateMW := middleware.UserRateLimit(rdsCache, "write", writeLimit, writeWindow, log)
+	uploadRateMW := middleware.UserRateLimit(rdsCache, "upload", uploadLimit, uploadWindow, log)
 
 	// OptionalAuth стоит до apiRateMW, чтобы авторизованные пользователи получали персональный bucket по user_id
 	v1 := router.Group("/api/v1", optAuthMW, apiRateMW)
@@ -245,6 +264,7 @@ func run() error {
 			subs.DELETE("/:target_id", writeRateMW, subsH.Unsubscribe)
 		}
 		v1.GET("/subscribers", authMW, activeMW, subsH.ListMySubscribers)
+		v1.POST("/media/upload", authMW, activeMW, uploadRateMW, mediaH.Upload)
 
 		admin := v1.Group("/admin", authMW, activeMW, middleware.AdminOnly())
 		{
