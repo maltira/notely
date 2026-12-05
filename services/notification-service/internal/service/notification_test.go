@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"strings"
@@ -9,11 +11,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/maltira/notely/pkg/apperr"
 	identityv1 "github.com/maltira/notely/proto/gen/go/identity/v1"
 	subscriptionv1 "github.com/maltira/notely/proto/gen/go/subscription/v1"
 	"github.com/maltira/notely/services/notification-service/internal/domain"
 	"github.com/maltira/notely/services/notification-service/internal/repository"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 )
 
 type memNotifRepo struct {
@@ -171,9 +175,15 @@ func (m *memNotifRepo) DeleteByUserID(_ context.Context, userID string) error {
 
 type fakeSubLookup struct {
 	pages map[string]*subscriptionv1.GetSubscriberIDsResponse
+	errs  map[string]error
+	calls int
 }
 
 func (f *fakeSubLookup) GetSubscriberIDs(_ context.Context, req *subscriptionv1.GetSubscriberIDsRequest, _ ...grpc.CallOption) (*subscriptionv1.GetSubscriberIDsResponse, error) {
+	f.calls++
+	if err := f.errs[req.GetCursor()]; err != nil {
+		return nil, err
+	}
 	if resp, ok := f.pages[req.GetCursor()]; ok {
 		return resp, nil
 	}
@@ -217,10 +227,14 @@ func TestNotificationEventsPreferencesIdempotencyAndFanout(t *testing.T) {
 			sub1: {SubscriberIds: []string{sub2}, NextCursor: "", HasMore: false},
 		},
 	}
+	authorBio := "Bio"
+	authorAvatar := "/media/avatars/a.webp"
+	readerBio := "Reader bio"
+	readerAvatar := "/media/avatars/r1.webp"
 	users := &fakeUserLookup{
 		users: map[string]*identityv1.UserSummary{
-			author: {Id: author, Name: "Author"},
-			sub1:   {Id: sub1, Name: "Reader One"},
+			author: {Id: author, Name: "Author", Description: &authorBio, AvatarUrl: &authorAvatar, Role: identityv1.UserRole_USER_ROLE_ADMIN, IsBlock: false},
+			sub1:   {Id: sub1, Name: "Reader One", Description: &readerBio, AvatarUrl: &readerAvatar, Role: identityv1.UserRole_USER_ROLE_USER, IsBlock: false},
 		},
 	}
 	hub := &fakePushHub{
@@ -241,8 +255,30 @@ func TestNotificationEventsPreferencesIdempotencyAndFanout(t *testing.T) {
 	if cnt, _ := svc.GetUnreadCount(ctx, author); cnt != 1 {
 		t.Fatalf("expected 1 unread for author, got %d", cnt)
 	}
-	if len(hub.pushed[author]) != 1 || !strings.Contains(hub.pushed[author][0], `"Reader One"`) {
+	if len(hub.pushed[author]) != 1 {
 		t.Fatalf("expected 1 enriched WS push to author, got %v", hub.pushed[author])
+	}
+	var pushEvent struct {
+		Type         string `json:"type"`
+		Notification struct {
+			Actor struct {
+				ID          string `json:"id"`
+				Name        string `json:"name"`
+				Description string `json:"description"`
+				AvatarURL   string `json:"avatar_url"`
+				Role        string `json:"role"`
+				IsBlock     bool   `json:"is_block"`
+			} `json:"actor"`
+		} `json:"notification"`
+	}
+	if err := json.Unmarshal([]byte(hub.pushed[author][0]), &pushEvent); err != nil {
+		t.Fatalf("unmarshal ws push: %v", err)
+	}
+	if pushEvent.Notification.Actor.Name != "Reader One" ||
+		pushEvent.Notification.Actor.Description != "Reader bio" ||
+		pushEvent.Notification.Actor.AvatarURL != "/media/avatars/r1.webp" ||
+		pushEvent.Notification.Actor.Role != "user" {
+		t.Fatalf("unexpected actor in ws push: %+v", pushEvent.Notification.Actor)
 	}
 
 	// 2. Отключаем уведомления о новых публикациях для sub2; публикуем пост -> получает только sub1
@@ -279,22 +315,29 @@ func TestNotificationEventsPreferencesIdempotencyAndFanout(t *testing.T) {
 		t.Fatalf("expected 2 unread for author, got %d", cnt)
 	}
 
-	// 4. Прочтение одного и всех уведомлений
+	// 4. Прочтение одного и всех уведомлений синхронизирует unread_count по WS
 	items, _, _, err := svc.ListNotifications(ctx, author, 1, 20, false)
 	if err != nil || len(items) != 2 {
 		t.Fatalf("expected 2 notifications, got %d err=%v", len(items), err)
 	}
+	beforeReadPushes := len(hub.pushed[author])
 	if err := svc.MarkAsRead(ctx, author, items[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	if cnt, _ := svc.GetUnreadCount(ctx, author); cnt != 1 {
 		t.Fatalf("expected 1 unread after MarkAsRead, got %d", cnt)
 	}
+	if len(hub.pushed[author]) != beforeReadPushes+1 || !strings.Contains(hub.pushed[author][len(hub.pushed[author])-1], `"type":"unread_count"`) || !strings.Contains(hub.pushed[author][len(hub.pushed[author])-1], `"unread_count":1`) {
+		t.Fatalf("expected unread_count=1 WS sync after MarkAsRead, got %v", hub.pushed[author])
+	}
 	if err := svc.MarkAllAsRead(ctx, author); err != nil {
 		t.Fatal(err)
 	}
 	if cnt, _ := svc.GetUnreadCount(ctx, author); cnt != 0 {
 		t.Fatalf("expected 0 unread after MarkAllAsRead, got %d", cnt)
+	}
+	if !strings.Contains(hub.pushed[author][len(hub.pushed[author])-1], `"unread_count":0`) {
+		t.Fatalf("expected unread_count=0 WS sync after MarkAllAsRead, got %v", hub.pushed[author])
 	}
 
 	// 5. Удаление публикации чистит уведомления по посту, оставляя подписку
@@ -311,5 +354,97 @@ func TestNotificationEventsPreferencesIdempotencyAndFanout(t *testing.T) {
 	}
 	if len(hub.disconnected) != 1 || hub.disconnected[0] != author {
 		t.Fatalf("expected DisconnectUser(author), got %v", hub.disconnected)
+	}
+}
+
+func TestNotificationEdgeCasesAndPartialFanoutRetry(t *testing.T) {
+	ctx := context.Background()
+	repo := newMemNotifRepo()
+
+	author := uuid.NewString()
+	sub1 := uuid.NewString()
+	sub2 := uuid.NewString()
+	pubID := uuid.NewString()
+
+	subs := &fakeSubLookup{
+		pages: map[string]*subscriptionv1.GetSubscriberIDsResponse{
+			"":   {SubscriberIds: []string{sub1}, NextCursor: sub1, HasMore: true},
+			sub1: {SubscriberIds: []string{sub2}, NextCursor: "", HasMore: false},
+		},
+		errs: map[string]error{
+			sub1: errors.New("temporary subscription-service outage"),
+		},
+	}
+	hub := &fakePushHub{
+		online: map[string]bool{author: true, sub1: true, sub2: true},
+		pushed: make(map[string][]string),
+	}
+
+	svc := NewNotificationService(repo, subs, nil, hub, time.Second, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+
+	// 1. MarkAsRead для несуществующего уведомления возвращает NotFound и не шлёт WS sync
+	err := svc.MarkAsRead(ctx, author, uuid.NewString())
+	var appErr *apperr.Error
+	if !errors.As(err, &appErr) || appErr.GRPCCode != codes.NotFound {
+		t.Fatalf("expected NotFound from MarkAsRead, got %v", err)
+	}
+	if len(hub.pushed[author]) != 0 {
+		t.Fatalf("unexpected WS push on failed MarkAsRead: %v", hub.pushed[author])
+	}
+
+	// 2. отключённые настройки on_new_subscriber и on_publication_favorited подавляют уведомления
+	disable := false
+	if _, err := svc.UpdatePreferences(ctx, author, domain.PreferencesPatch{
+		OnNewSubscriber:        &disable,
+		OnPublicationFavorited: &disable,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.HandleSubscriptionCreated(ctx, uuid.NewString(), sub1, author); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.HandlePublicationFavorited(ctx, uuid.NewString(), pubID, author, sub1, "Пост"); err != nil {
+		t.Fatal(err)
+	}
+	if cnt, _ := svc.GetUnreadCount(ctx, author); cnt != 0 {
+		t.Fatalf("expected 0 unread when preferences disabled, got %d", cnt)
+	}
+
+	// 3. частичный сбой на 2-й странице фан-аута и идемпотентный ретрай досылают только 2-ю страницу
+	evID := uuid.NewString()
+	if err := svc.HandlePublicationPublished(ctx, evID, pubID, author, "Статья"); err == nil {
+		t.Fatal("expected error when 2nd subscriber page fails")
+	}
+	if cnt, _ := svc.GetUnreadCount(ctx, sub1); cnt != 1 {
+		t.Fatalf("expected sub1 notified on 1st page, got %d", cnt)
+	}
+	if cnt, _ := svc.GetUnreadCount(ctx, sub2); cnt != 0 {
+		t.Fatalf("expected sub2 not notified before retry, got %d", cnt)
+	}
+
+	delete(subs.errs, sub1)
+	if err := svc.HandlePublicationPublished(ctx, evID, pubID, author, "Статья"); err != nil {
+		t.Fatalf("retry failed: %v", err)
+	}
+	if cnt, _ := svc.GetUnreadCount(ctx, sub1); cnt != 1 || len(hub.pushed[sub1]) != 1 {
+		t.Fatalf("expected no duplicate for sub1 on retry, unread=%d pushes=%d", cnt, len(hub.pushed[sub1]))
+	}
+	if cnt, _ := svc.GetUnreadCount(ctx, sub2); cnt != 1 || len(hub.pushed[sub2]) != 1 {
+		t.Fatalf("expected sub2 notified on retry, unread=%d pushes=%d", cnt, len(hub.pushed[sub2]))
+	}
+
+	// 4. защита от зацикливания курсора при одинаковом NextCursor
+	loopSubs := &fakeSubLookup{
+		pages: map[string]*subscriptionv1.GetSubscriberIDsResponse{
+			"":   {SubscriberIds: []string{sub1}, NextCursor: sub1, HasMore: true},
+			sub1: {SubscriberIds: []string{sub1}, NextCursor: sub1, HasMore: true},
+		},
+	}
+	loopSvc := NewNotificationService(repo, loopSubs, nil, hub, time.Second, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	if err := loopSvc.HandlePublicationPublished(ctx, uuid.NewString(), pubID, author, "Цикл"); err != nil {
+		t.Fatalf("unexpected error on non-advancing cursor: %v", err)
+	}
+	if loopSubs.calls != 2 {
+		t.Fatalf("expected loop guard to stop after 2 calls, got %d", loopSubs.calls)
 	}
 }

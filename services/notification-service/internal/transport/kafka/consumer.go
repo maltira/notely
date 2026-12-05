@@ -10,8 +10,9 @@ import (
 	"github.com/maltira/notely/services/notification-service/internal/service"
 )
 
-const retryAttempts = 3
+const retryAttempts = 5
 
+// TODO(tech-debt): добавить DLQ и блокировку коммита последующих offset в pkg/kafka при отказе обработчика
 // NewEventsHandler обрабатывает все доменные события Kafka для создания, рассылки и очистки уведомлений.
 func NewEventsHandler(svc *service.NotificationService, log *slog.Logger) pkgkafka.HandlerFunc {
 	return func(ctx context.Context, topic string, _, value []byte) error {
@@ -74,7 +75,7 @@ func NewEventsHandler(svc *service.NotificationService, log *slog.Logger) pkgkaf
 
 func withRetry(ctx context.Context, fn func() error) error {
 	var err error
-	backoff := 200 * time.Millisecond
+	backoff := 250 * time.Millisecond
 	for attempt := range retryAttempts {
 		if err = fn(); err == nil {
 			return nil

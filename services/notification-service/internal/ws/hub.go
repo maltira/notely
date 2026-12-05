@@ -27,24 +27,27 @@ const (
 )
 
 type Client struct {
-	userID    string
-	conn      *websocket.Conn
-	send      chan []byte
-	closeOnce sync.Once
+	userID   string
+	conn     *websocket.Conn
+	send     chan []byte
+	done     chan struct{}
+	stopOnce sync.Once
 }
 
-func (c *Client) closeSend() {
-	c.closeOnce.Do(func() {
-		close(c.send)
+func (c *Client) stop() {
+	c.stopOnce.Do(func() {
+		close(c.done)
 	})
 }
 
 // Hub управляет активными WebSocket-подключениями пользователей (несколько вкладок/устройств на user_id).
+// TODO(tech-debt): добавить разрыв активных WS при блокировке пользователя или отзыве сессий (через событие/PubSub).
 type Hub struct {
 	mu              sync.RWMutex
 	clients         map[string]map[*Client]struct{}
 	closed          bool
 	maxConnsPerUser int
+	wg              sync.WaitGroup
 	log             *slog.Logger
 }
 
@@ -59,22 +62,31 @@ func NewHub(log *slog.Logger) *Hub {
 	}
 }
 
-func (h *Hub) Register(c *Client) bool {
+// Register регистрирует клиента в хабе, возвращая (ok, shuttingDown).
+func (h *Hub) Register(c *Client) (bool, bool) {
+	return h.register(c, 0)
+}
+
+func (h *Hub) register(c *Client, wgDelta int) (bool, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
-		return false
+		return false, true
 	}
 	set := h.clients[c.userID]
 	if len(set) >= h.maxConnsPerUser {
-		return false
+		return false, false
 	}
 	if set == nil {
 		set = make(map[*Client]struct{})
 		h.clients[c.userID] = set
 	}
 	set[c] = struct{}{}
-	return true
+	if wgDelta > 0 {
+		// инкремент WaitGroup строго под h.mu исключает гонку с h.wg.Wait() в Shutdown
+		h.wg.Add(wgDelta)
+	}
+	return true, false
 }
 
 func (h *Hub) Unregister(c *Client) {
@@ -85,7 +97,7 @@ func (h *Hub) Unregister(c *Client) {
 			delete(h.clients, c.userID)
 		}
 	}
-	c.closeSend()
+	c.stop()
 	h.mu.Unlock()
 }
 
@@ -108,6 +120,7 @@ func (h *Hub) SendToUser(userID string, payload []byte) {
 	if set, ok := h.clients[userID]; ok {
 		for c := range set {
 			select {
+			case <-c.done:
 			case c.send <- payload:
 			default:
 				slow = append(slow, c)
@@ -119,6 +132,9 @@ func (h *Hub) SendToUser(userID string, payload []byte) {
 	for _, c := range slow {
 		h.log.Warn("disconnecting slow websocket client", slog.String("user_id", userID))
 		h.Unregister(c)
+		if c.conn != nil {
+			_ = c.conn.Close()
+		}
 	}
 }
 
@@ -128,22 +144,36 @@ func (h *Hub) DisconnectUser(userID string) {
 	set := h.clients[userID]
 	delete(h.clients, userID)
 	for c := range set {
-		c.closeSend()
+		c.stop()
 	}
 	h.mu.Unlock()
 }
 
-// Shutdown закрывает все соединения хаба и запрещает новые регистрации.
-func (h *Hub) Shutdown() {
+// Shutdown закрывает все соединения хаба, запрещает новые регистрации и дожидается завершения насосов.
+func (h *Hub) Shutdown(timeout time.Duration) {
 	h.mu.Lock()
 	h.closed = true
 	for uid, set := range h.clients {
 		for c := range set {
-			c.closeSend()
+			c.stop()
 		}
 		delete(h.clients, uid)
 	}
 	h.mu.Unlock()
+
+	if timeout <= 0 {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		h.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		h.log.Warn("timed out waiting for websocket clients to close")
+	}
 }
 
 type UnreadCounter interface {
@@ -181,6 +211,25 @@ func (h *Hub) ServeWS(counter UnreadCounter, internalSecret string) http.Handler
 			return
 		}
 
+		// считаем начальное число непрочитанных ДО upgrade и Register, чтобы исключить гонку с закрытием канала
+		var initMsg []byte
+		if counter != nil {
+			cCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			unread, cntErr := counter.GetUnreadCount(cCtx, userID)
+			cancel()
+			if cntErr != nil {
+				logger.FromContext(r.Context(), h.log).Warn("failed to fetch initial unread count for ws",
+					slog.String("user_id", userID),
+					slog.String("error", cntErr.Error()),
+				)
+			} else if msg, mErr := json.Marshal(map[string]any{
+				"type":         "connected",
+				"unread_count": unread,
+			}); mErr == nil {
+				initMsg = msg
+			}
+		}
+
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			logger.FromContext(r.Context(), h.log).Warn("websocket upgrade failed", slog.String("error", err.Error()))
@@ -191,33 +240,27 @@ func (h *Hub) ServeWS(counter UnreadCounter, internalSecret string) http.Handler
 			userID: userID,
 			conn:   conn,
 			send:   make(chan []byte, sendBufferSize),
+			done:   make(chan struct{}),
 		}
-		if !h.Register(client) {
+		if len(initMsg) > 0 {
+			client.send <- initMsg
+		}
+
+		ok, shuttingDown := h.register(client, 2)
+		if !ok {
+			closeCode := websocket.CloseTryAgainLater
+			closeReason := "connection limit reached"
+			if shuttingDown {
+				closeCode = websocket.CloseGoingAway
+				closeReason = "server shutting down"
+			}
 			_ = conn.WriteControl(
 				websocket.CloseMessage,
-				websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "connection limit reached"),
+				websocket.FormatCloseMessage(closeCode, closeReason),
 				time.Now().Add(time.Second),
 			)
 			_ = conn.Close()
 			return
-		}
-
-		// сразу отправляем текущее число непрочитанных уведомлений для синхронизации бейджа
-		if counter != nil {
-			cCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-			unread, cntErr := counter.GetUnreadCount(cCtx, userID)
-			cancel()
-			if cntErr == nil {
-				if msg, mErr := json.Marshal(map[string]any{
-					"type":         "connected",
-					"unread_count": unread,
-				}); mErr == nil {
-					select {
-					case client.send <- msg:
-					default:
-					}
-				}
-			}
 		}
 
 		go h.writePump(client)
@@ -229,6 +272,7 @@ func (h *Hub) readPump(c *Client) {
 	defer func() {
 		h.Unregister(c)
 		_ = c.conn.Close()
+		h.wg.Done()
 	}()
 	c.conn.SetReadLimit(maxReadBytes)
 	_ = c.conn.SetReadDeadline(time.Now().Add(pongWait))
@@ -247,15 +291,25 @@ func (h *Hub) writePump(c *Client) {
 	defer func() {
 		ticker.Stop()
 		_ = c.conn.Close()
+		h.wg.Done()
 	}()
 	for {
+		// приоритетно проверяем немедленную остановку, чтобы не досылать буфер медленному/удалённому клиенту
 		select {
-		case msg, ok := <-c.send:
+		case <-c.done:
+			_ = c.conn.SetWriteDeadline(time.Now().Add(time.Second))
+			_ = c.conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, ""))
+			return
+		default:
+		}
+
+		select {
+		case <-c.done:
+			_ = c.conn.SetWriteDeadline(time.Now().Add(time.Second))
+			_ = c.conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, ""))
+			return
+		case msg := <-c.send:
 			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
-			if !ok {
-				_ = c.conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, ""))
-				return
-			}
 			if err := c.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
 				return
 			}

@@ -199,60 +199,33 @@ func (r *PostgresRepo) GetPreferences(ctx context.Context, userID string) (domai
 }
 
 func (r *PostgresRepo) UpdatePreferences(ctx context.Context, userID string, patch domain.PreferencesPatch) (domain.Preferences, error) {
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return domain.Preferences{}, fmt.Errorf("begin update preferences tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	// гарантируем наличие строки настроек перед атомарным обновлением
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO notification_preferences (user_id)
-		VALUES ($1)
-		ON CONFLICT (user_id) DO NOTHING`, userID,
-	); err != nil {
-		return domain.Preferences{}, fmt.Errorf("ensure notification preferences row: %w", err)
-	}
-
 	var cur domain.Preferences
-	if err := tx.QueryRow(ctx, `
-		SELECT user_id, on_new_subscriber, on_new_publication, on_publication_favorited, sound_enabled, updated_at
-		FROM notification_preferences
-		WHERE user_id = $1
-		FOR UPDATE`, userID,
-	).Scan(&cur.UserID, &cur.OnNewSubscriber, &cur.OnNewPublication, &cur.OnPublicationFavorited, &cur.SoundEnabled, &cur.UpdatedAt); err != nil {
-		return domain.Preferences{}, fmt.Errorf("lock notification preferences: %w", err)
-	}
-
-	if patch.OnNewSubscriber != nil {
-		cur.OnNewSubscriber = *patch.OnNewSubscriber
-	}
-	if patch.OnNewPublication != nil {
-		cur.OnNewPublication = *patch.OnNewPublication
-	}
-	if patch.OnPublicationFavorited != nil {
-		cur.OnPublicationFavorited = *patch.OnPublicationFavorited
-	}
-	if patch.SoundEnabled != nil {
-		cur.SoundEnabled = *patch.SoundEnabled
-	}
-
-	if err := tx.QueryRow(ctx, `
-		UPDATE notification_preferences
-		SET on_new_subscriber = $2,
-		    on_new_publication = $3,
-		    on_publication_favorited = $4,
-		    sound_enabled = $5,
-		    updated_at = now()
-		WHERE user_id = $1
+	err := r.pool.QueryRow(ctx, `
+		INSERT INTO notification_preferences (
+			user_id,
+			on_new_subscriber,
+			on_new_publication,
+			on_publication_favorited,
+			sound_enabled
+		)
+		VALUES (
+			$1,
+			COALESCE($2, true),
+			COALESCE($3, true),
+			COALESCE($4, true),
+			COALESCE($5, true)
+		)
+		ON CONFLICT (user_id) DO UPDATE SET
+			on_new_subscriber        = COALESCE($2, notification_preferences.on_new_subscriber),
+			on_new_publication       = COALESCE($3, notification_preferences.on_new_publication),
+			on_publication_favorited = COALESCE($4, notification_preferences.on_publication_favorited),
+			sound_enabled            = COALESCE($5, notification_preferences.sound_enabled),
+			updated_at               = now()
 		RETURNING user_id, on_new_subscriber, on_new_publication, on_publication_favorited, sound_enabled, updated_at`,
-		userID, cur.OnNewSubscriber, cur.OnNewPublication, cur.OnPublicationFavorited, cur.SoundEnabled,
-	).Scan(&cur.UserID, &cur.OnNewSubscriber, &cur.OnNewPublication, &cur.OnPublicationFavorited, &cur.SoundEnabled, &cur.UpdatedAt); err != nil {
+		userID, patch.OnNewSubscriber, patch.OnNewPublication, patch.OnPublicationFavorited, patch.SoundEnabled,
+	).Scan(&cur.UserID, &cur.OnNewSubscriber, &cur.OnNewPublication, &cur.OnPublicationFavorited, &cur.SoundEnabled, &cur.UpdatedAt)
+	if err != nil {
 		return domain.Preferences{}, fmt.Errorf("update notification preferences: %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return domain.Preferences{}, fmt.Errorf("commit update preferences tx: %w", err)
 	}
 	return cur, nil
 }

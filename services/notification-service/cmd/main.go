@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -68,6 +69,9 @@ func run() error {
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
+	}
+	if !strings.EqualFold(cfg.Env, "development") && !strings.EqualFold(cfg.Env, "dev") && strings.TrimSpace(cfg.WSInternalSecret) == "" {
+		return errors.New("WS_INTERNAL_SECRET must be set in non-development environment")
 	}
 
 	log := logger.New(cfg.Env, "notification-service")
@@ -153,12 +157,20 @@ func run() error {
 		return fmt.Errorf("listen grpc port %s: %w", cfg.GRPCPort, err)
 	}
 
+	wsLis, err := net.Listen("tcp", ":"+cfg.WSPort)
+	if err != nil {
+		_ = grpcLis.Close()
+		cancel()
+		<-consumerDone
+		return fmt.Errorf("listen ws port %s: %w", cfg.WSPort, err)
+	}
+
 	wsMux := http.NewServeMux()
 	wsMux.HandleFunc("/ws", hub.ServeWS(svc, cfg.WSInternalSecret))
 	wsSrv := &http.Server{
-		Addr:              ":" + cfg.WSPort,
 		Handler:           wsMux,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	errCh := make(chan error, 2)
@@ -168,7 +180,7 @@ func run() error {
 	}()
 	go func() {
 		log.Info("notification-service WS started", slog.String("port", cfg.WSPort))
-		if err := wsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := wsSrv.Serve(wsLis); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 	}()
@@ -182,7 +194,7 @@ func run() error {
 	}
 
 	healthSrv.shuttingDown.Store(true)
-	hub.Shutdown()
+	hub.Shutdown(5 * time.Second)
 
 	wsCtx, wsCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	_ = wsSrv.Shutdown(wsCtx)

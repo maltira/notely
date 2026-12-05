@@ -121,6 +121,11 @@ func (s *NotificationService) MarkAsRead(ctx context.Context, userID, notificati
 		}
 		return apperr.Internal("Не удалось пометить уведомление прочитанным", err)
 	}
+	if s.hub != nil && s.hub.HasOnlineUser(uid) {
+		if unread, cntErr := s.repo.GetUnreadCount(ctx, uid); cntErr == nil {
+			s.pushUnreadCount(uid, unread)
+		}
+	}
 	return nil
 }
 
@@ -131,6 +136,9 @@ func (s *NotificationService) MarkAllAsRead(ctx context.Context, userID string) 
 	}
 	if err := s.repo.MarkAllAsRead(ctx, uid); err != nil {
 		return apperr.Internal("Не удалось пометить уведомления прочитанными", err)
+	}
+	if s.hub != nil && s.hub.HasOnlineUser(uid) {
+		s.pushUnreadCount(uid, 0)
 	}
 	return nil
 }
@@ -323,7 +331,7 @@ func (s *NotificationService) HandlePublicationPublished(ctx context.Context, ev
 			}
 		}
 
-		if !resp.GetHasMore() || resp.GetNextCursor() == "" {
+		if !resp.GetHasMore() || resp.GetNextCursor() == "" || resp.GetNextCursor() == cursor {
 			break
 		}
 		cursor = resp.GetNextCursor()
@@ -354,9 +362,12 @@ func (s *NotificationService) HandleUserDeleted(ctx context.Context, userID stri
 }
 
 type wsActorSummary struct {
-	ID        string  `json:"id"`
-	Name      string  `json:"name"`
-	AvatarURL *string `json:"avatar_url,omitempty"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Description *string `json:"description,omitempty"`
+	AvatarURL   *string `json:"avatar_url,omitempty"`
+	Role        string  `json:"role"`
+	IsBlock     bool    `json:"is_block"`
 }
 
 type wsNotificationDTO struct {
@@ -389,11 +400,32 @@ func (s *NotificationService) fetchActorSummary(ctx context.Context, actorID str
 	if u == nil {
 		return nil
 	}
-	return &wsActorSummary{
-		ID:        u.GetId(),
-		Name:      u.GetName(),
-		AvatarURL: u.AvatarUrl,
+	role := "user"
+	if u.GetRole() == identityv1.UserRole_USER_ROLE_ADMIN {
+		role = "admin"
 	}
+	return &wsActorSummary{
+		ID:          u.GetId(),
+		Name:        u.GetName(),
+		Description: u.Description,
+		AvatarURL:   u.AvatarUrl,
+		Role:        role,
+		IsBlock:     u.GetIsBlock(),
+	}
+}
+
+func (s *NotificationService) pushUnreadCount(userID string, unread int64) {
+	if s.hub == nil {
+		return
+	}
+	msg, err := json.Marshal(map[string]any{
+		"type":         "unread_count",
+		"unread_count": unread,
+	})
+	if err != nil {
+		return
+	}
+	s.hub.SendToUser(userID, msg)
 }
 
 func (s *NotificationService) pushNotification(n *domain.Notification, actor *wsActorSummary) {
