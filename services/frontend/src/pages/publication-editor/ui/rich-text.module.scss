@@ -1,0 +1,153 @@
+.editor {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.toolbar {
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.controls,
+.link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.link {
+  margin-top: 8px;
+}
+
+.toolbar button,
+.toolbar select,
+.file,
+.color {
+  min-height: 32px;
+  padding: 4px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--muted);
+  font-size: 14px;
+}
+
+.toolbar button[aria-pressed='true'] {
+  color: var(--surface);
+  background: var(--text);
+}
+
+.toolbar button[aria-label='Полужирный'] {
+  font-weight: 700;
+}
+
+.toolbar button[aria-label='Курсив'] {
+  font-style: italic;
+}
+
+.toolbar button[aria-label='Подчёркивание'] {
+  text-decoration: underline;
+}
+
+.toolbar button[aria-label='Зачёркивание'] {
+  text-decoration: line-through;
+}
+
+.file,
+.color {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  gap: 5px;
+}
+
+.file {
+  cursor: pointer;
+}
+
+.file[data-disabled='true'] {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.file img {
+  width: 15px;
+}
+
+.file input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.file:focus-within {
+  outline: 2px solid var(--blue);
+}
+
+.color input {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.link input {
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.error {
+  margin-top: 8px;
+  color: var(--danger);
+  font-size: 14px;
+}
+
+.content :global(.tiptap) {
+  min-height: 250px;
+  padding: 14px;
+  overflow-wrap: anywhere;
+  outline-offset: -2px;
+
+  > * + * {
+    margin-top: 10px;
+  }
+
+  a {
+    color: var(--blue);
+    text-decoration: underline;
+  }
+
+  img {
+    display: block;
+    max-height: 450px;
+    object-fit: contain;
+  }
+
+  pre {
+    overflow: auto;
+    padding: 10px;
+    white-space: pre-wrap;
+    background: var(--muted);
+  }
+
+  blockquote {
+    margin-inline: 0;
+    padding-inline-start: 12px;
+    border-inline-start: 3px solid var(--line);
+  }
+}
+
+.content :global(.is-editor-empty:first-child)::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: rgb(21 20 20 / 45%);
+  pointer-events: none;
+}

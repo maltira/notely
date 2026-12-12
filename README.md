@@ -34,3 +34,13 @@ notely/
 cp .env.example .env
 docker compose up -d
 ```
+
+Для разработки React-фронтенда запустите Vite после старта бэкенда.
+
+```bash
+cd services/frontend
+npm ci
+npm run dev
+```
+
+Откройте `http://localhost:3000`. Vite проксирует `/api`, `/media` и `/ws` на Nginx (`http://localhost:8080` по умолчанию). Для другого адреса Nginx задайте `VITE_PROXY_TARGET`.
