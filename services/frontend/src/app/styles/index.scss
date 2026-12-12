@@ -18,8 +18,12 @@
   --muted: #f6f6f6;
   --line: rgb(21 20 20 / 10%);
   --blue: #524cff;
-  --danger: #e62720;
+  --danger: #d3221c;
+  --muted-text: #676363;
+  --icon-filter: none;
+  --inverse-icon-filter: none;
 
+  color-scheme: light;
   color: var(--text);
   background: var(--surface);
   font-family:
@@ -81,4 +85,36 @@ img {
   gap: 16px;
   min-height: 100dvh;
   text-align: center;
+}
+
+@mixin dark-theme {
+  --text: #f1efef;
+  --surface: #1d1c1c;
+  --muted: #292727;
+  --line: rgb(255 255 255 / 14%);
+  --blue: #a7a3ff;
+  --danger: #ff897f;
+  --muted-text: #bcb5b5;
+  --icon-filter: invert(1);
+  --inverse-icon-filter: invert(1);
+
+  color-scheme: dark;
+}
+
+:root[data-theme='dark'] {
+  @include dark-theme;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] {
+    @include dark-theme;
+  }
+}
+
+img[src^='/icons/']:not([src$='-white.svg']) {
+  filter: var(--icon-filter);
+}
+
+img[src$='-white.svg'] {
+  filter: var(--inverse-icon-filter);
 }

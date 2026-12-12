@@ -1,0 +1,139 @@
+.section {
+  display: grid;
+  gap: 24px;
+  max-width: 1040px;
+}
+
+.heading {
+  display: grid;
+  gap: 8px;
+}
+
+.heading h1 {
+  font-size: 28px;
+  font-weight: 400;
+  line-height: 1.1;
+}
+
+.heading p,
+.meta {
+  color: var(--muted-text);
+  font-size: 16px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.actions img {
+  width: 18px;
+}
+
+.section :is(button, .button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--muted);
+  font-size: 16px;
+}
+
+.section :is(button, .button)[aria-pressed='true'],
+.section .primary {
+  color: var(--surface);
+  background: var(--text);
+}
+
+.section button:disabled {
+  opacity: 0.5;
+}
+
+.section :is(input:not([type='checkbox'], [type='file']), textarea, select) {
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface);
+  font: inherit;
+  font-size: 16px;
+}
+
+.section input[type='search'] {
+  width: min(300px, 100%);
+}
+
+.section textarea {
+  min-height: 100px;
+}
+
+.section :is(a[aria-current='page'], a:hover) {
+  text-decoration: underline;
+}
+
+.avatar {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--blue);
+  background: var(--muted);
+  object-fit: cover;
+}
+
+.form,
+.panel {
+  display: grid;
+  gap: 14px;
+}
+
+.form {
+  max-width: 520px;
+}
+
+.form label:not(:has(input[type='checkbox'])) {
+  display: grid;
+  gap: 6px;
+}
+
+.panel {
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.panel h2 {
+  font-size: 20px;
+  font-weight: 500;
+}
+
+.rows {
+  display: grid;
+  gap: 8px;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.error {
+  color: var(--danger);
+}

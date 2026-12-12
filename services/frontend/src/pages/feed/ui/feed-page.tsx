@@ -235,7 +235,13 @@ export function PublicationPage() {
               />
             </div>
             <footer>
-              <span>{publication.data.author?.name ?? 'Автор недоступен'}</span>
+              {publication.data.author?.name ? (
+                <Link className={styles.author} to={'/authors/' + publication.data.user_id}>
+                  {publication.data.author.name}
+                </Link>
+              ) : (
+                <span className={styles.author}>Автор недоступен</span>
+              )}
               <div className={styles.detailActions}>
                 {!publication.data.is_draft && (
                   <button type="button" onClick={() => void sharePublication()}>

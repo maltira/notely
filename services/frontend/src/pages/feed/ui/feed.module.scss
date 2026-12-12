@@ -124,7 +124,7 @@
   padding: 48px;
   border-radius: 20px;
   background: var(--surface);
-  box-shadow: 0 0 32px rgb(21 20 20 / 5%);
+  box-shadow: 0 0 32px color-mix(in srgb, var(--text) 5%, transparent);
 }
 
 .paper header {
@@ -156,7 +156,7 @@
   padding-top: 24px;
 }
 
-.paper footer span {
+.author {
   padding: 10px 16px;
   border-radius: 8px;
   background: var(--muted);

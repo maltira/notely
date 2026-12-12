@@ -151,7 +151,7 @@
 }
 
 .search input::placeholder {
-  color: rgb(21 20 20 / 35%);
+  color: color-mix(in srgb, var(--text) 35%, transparent);
 }
 
 .controls {
@@ -331,5 +331,25 @@
   .actions,
   .controls {
     flex-wrap: wrap;
+  }
+}
+
+.secondary {
+  margin-top: 24px;
+}
+
+@media (width <= 720px) {
+  .secondary {
+    margin-top: 8px;
+  }
+}
+
+@media (width <= 540px) {
+  .breadcrumb > span {
+    display: none;
+  }
+
+  .top > .controls {
+    flex-wrap: nowrap;
   }
 }
