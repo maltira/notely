@@ -14,6 +14,7 @@ import { AboutPage, GreetingPage } from '../pages/info'
 import { PasswordResetPage } from '../pages/password-reset'
 import { SettingsPage } from '../pages/settings'
 import { applyTheme } from '../shared/appearance'
+import { Notifications, NotificationsConnection } from '../widgets/notifications'
 import { refreshSession } from '../shared/api'
 import { FeedPage, PublicationPage } from '../pages/feed'
 import { feeds, Layout } from '../widgets/layout'
@@ -40,7 +41,7 @@ function render() {
         <Route path="/registration" element={<AuthRoute registration />} />
         <Route path="/forgot-password" element={<PasswordResetPage key="forgot" />} />
         <Route path="/reset-password" element={<PasswordResetPage key="reset" confirmation />} />
-        <Route element={<Layout />}>
+        <Route element={<Layout notifications={<Notifications />} />}>
           <Route path="/authors" element={<CommunityPage />} />
           <Route path="/authors/:id" element={<AuthorPage />} />
           <Route path="/categories" element={<CategoriesPage />} />
@@ -74,6 +75,7 @@ function render() {
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
+        <NotificationsConnection />
         <RouterProvider router={router} />
       </QueryClientProvider>
     </StrictMode>,

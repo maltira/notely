@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { getCategories } from '../../../entities/publication'
@@ -10,7 +10,7 @@ import { feeds } from '../model/feeds'
 import type { FeedContext, FeedPath } from '../model/feeds'
 import styles from './layout.module.scss'
 
-export function Layout() {
+export function Layout({ notifications }: { notifications: ReactNode }) {
   const session = useSession()
   const location = useLocation()
   const navigate = useNavigate()
@@ -114,6 +114,7 @@ export function Layout() {
               {active?.title ?? feed?.title ?? 'Публикация'}
             </div>
             <div className={styles.controls}>
+              {notifications}
               <Link className={styles.wordmark} to="/">
                 Notely
               </Link>
