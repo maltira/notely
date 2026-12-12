@@ -12,6 +12,11 @@ export interface User {
   name: string
   email: string
   avatar_url?: string
+  description?: string
+  role?: 'user' | 'admin'
+  is_block?: boolean
+  two_factor_method?: 'none' | 'email' | 'totp'
+  last_visit_at?: string
 }
 
 export interface Session {
@@ -69,6 +74,14 @@ export function refreshSession() {
   }
 
   return refreshRequest
+}
+
+export function updateSessionUser(user: User) {
+  if (session?.user.id === user.id) setSession({ ...session, user })
+}
+
+export function jsonRequest(method: string, body?: object) {
+  return { method, body: body ? JSON.stringify(body) : undefined }
 }
 
 export type Access = 'public' | 'optional' | 'required'

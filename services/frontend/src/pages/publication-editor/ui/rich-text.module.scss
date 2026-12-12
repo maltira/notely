@@ -148,6 +148,6 @@
   content: attr(data-placeholder);
   float: left;
   height: 0;
-  color: rgb(21 20 20 / 45%);
+  color: color-mix(in srgb, var(--text) 45%, transparent);
   pointer-events: none;
 }

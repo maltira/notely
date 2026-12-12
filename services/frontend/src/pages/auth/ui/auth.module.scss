@@ -59,13 +59,13 @@
     height: 44px;
     margin-top: 12px;
     padding: 11px 12px;
-    border: 1px solid rgb(21 20 20 / 5%);
+    border: 1px solid color-mix(in srgb, var(--text) 5%, transparent);
     border-radius: 8px;
     background: var(--muted);
   }
 
   input::placeholder {
-    color: rgb(21 20 20 / 30%);
+    color: color-mix(in srgb, var(--text) 30%, transparent);
   }
 }
 
@@ -131,18 +131,18 @@
 
 .reader {
   background: var(--muted);
-  color: rgb(21 20 20 / 70%);
+  color: color-mix(in srgb, var(--text) 70%, transparent);
 }
 
 .alternative {
   margin-top: 12px;
   text-align: center;
-  color: rgb(21 20 20 / 50%);
+  color: color-mix(in srgb, var(--text) 50%, transparent);
 }
 
 .alternative a {
   margin-left: 3px;
-  color: rgb(21 20 20 / 75%);
+  color: color-mix(in srgb, var(--text) 75%, transparent);
 }
 
 .alternative a:hover {
@@ -154,4 +154,13 @@
     gap: 32px;
     padding: 24px;
   }
+}
+
+.reset {
+  justify-self: center;
+  color: var(--muted-text);
+}
+
+.reset:hover {
+  text-decoration: underline;
 }

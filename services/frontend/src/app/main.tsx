@@ -4,12 +4,16 @@ import {
   createBrowserRouter,
   createRoutesFromElements,
   Link,
+  Navigate,
   Route,
   RouterProvider,
 } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthorPage, CategoriesPage, CommunityPage } from '../pages/community'
 import { AboutPage, GreetingPage } from '../pages/info'
+import { PasswordResetPage } from '../pages/password-reset'
+import { SettingsPage } from '../pages/settings'
+import { applyTheme } from '../shared/appearance'
 import { refreshSession } from '../shared/api'
 import { FeedPage, PublicationPage } from '../pages/feed'
 import { feeds, Layout } from '../widgets/layout'
@@ -34,12 +38,16 @@ function render() {
       >
         <Route path="/login" element={<AuthRoute />} />
         <Route path="/registration" element={<AuthRoute registration />} />
+        <Route path="/forgot-password" element={<PasswordResetPage key="forgot" />} />
+        <Route path="/reset-password" element={<PasswordResetPage key="reset" confirmation />} />
         <Route element={<Layout />}>
           <Route path="/authors" element={<CommunityPage />} />
           <Route path="/authors/:id" element={<AuthorPage />} />
           <Route path="/categories" element={<CategoriesPage />} />
           <Route path="/subscriptions" element={<CommunityPage />} />
           <Route path="/greeting" element={<GreetingPage />} />
+          <Route path="/settings" element={<Navigate to="/settings/profile" replace />} />
+          <Route path="/settings/:section" element={<SettingsPage />} />
           <Route index element={<FeedPage />} />
           {Object.keys(feeds)
             .filter((path) => path !== '/')
@@ -72,4 +80,5 @@ function render() {
   )
 }
 
+applyTheme()
 void refreshSession().then(render, render)

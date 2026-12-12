@@ -33,7 +33,10 @@ export function Layout() {
       .map((path) => ({ path, ...feeds[path] })),
     { path: '/subscriptions', title: 'Мои подписки', icon: 'user-check' },
   ]
-  const bottom = [{ path: '/about', title: 'О нас', icon: 'question-line' }]
+  const bottom = [
+    ...(user ? [{ path: '/settings', title: 'Настройки', icon: 'settings' }] : []),
+    { path: '/about', title: 'О нас', icon: 'question-line' },
+  ]
   const active = [...primary, ...secondary, ...bottom].find(
     ({ path }) =>
       path === location.pathname || (path !== '/' && location.pathname.startsWith(path + '/')),
