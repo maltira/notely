@@ -35,6 +35,9 @@ export function Layout({ notifications }: { notifications: ReactNode }) {
   ]
   const bottom = [
     ...(user ? [{ path: '/settings', title: 'Настройки', icon: 'settings' }] : []),
+    ...(user?.role === 'admin'
+      ? [{ path: '/admin', title: 'Администрирование', icon: 'protect' }]
+      : []),
     { path: '/about', title: 'О нас', icon: 'question-line' },
   ]
   const active = [...primary, ...secondary, ...bottom].find(

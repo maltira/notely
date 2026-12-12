@@ -9,6 +9,7 @@ import {
   RouterProvider,
 } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { AdminPage } from '../pages/admin'
 import { AuthorPage, CategoriesPage, CommunityPage } from '../pages/community'
 import { AboutPage, GreetingPage } from '../pages/info'
 import { PasswordResetPage } from '../pages/password-reset'
@@ -49,6 +50,7 @@ function render() {
           <Route path="/greeting" element={<GreetingPage />} />
           <Route path="/settings" element={<Navigate to="/settings/profile" replace />} />
           <Route path="/settings/:section" element={<SettingsPage />} />
+          <Route path="/admin" element={<AdminPage />} />
           <Route index element={<FeedPage />} />
           {Object.keys(feeds)
             .filter((path) => path !== '/')
