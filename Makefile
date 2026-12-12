@@ -5,7 +5,7 @@ SHELL := /bin/sh
 COMPOSE := docker compose
 PROTO_BIN := $(CURDIR)/proto/bin
 
-.PHONY: help up down restart logs ps reset config migrate proto-tools proto build vet test check-db
+.PHONY: help up down restart frontend logs ps reset config migrate proto-tools proto build vet test check-db
 
 help: ## показать список доступных команд
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -24,6 +24,9 @@ down: ## остановить и удалить контейнеры (данны
 
 restart: ## перезапустить контейнеры
 	$(COMPOSE) down && $(COMPOSE) up -d
+
+frontend: ## запустить фронтенд в режиме разработки (npm run dev)
+	@cd services/frontend && npm run dev
 
 logs: ## показать логи всех контейнеров
 	$(COMPOSE) logs -f --tail=100
