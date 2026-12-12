@@ -32,8 +32,10 @@ notely/
 
 ```bash
 cp .env.example .env
-docker compose up -d
+docker compose up -d --build
 ```
+
+Готовый интерфейс и API доступны на `http://localhost:8080`.
 
 Для разработки React-фронтенда запустите Vite после старта бэкенда.
 

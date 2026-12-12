@@ -469,7 +469,9 @@ services:
       - notely-network
 
   nginx:
-    image: nginx:1.27-alpine
+    build:
+      context: .
+      dockerfile: services/frontend/Dockerfile
     container_name: notely-nginx
     restart: unless-stopped
     ports:
@@ -480,7 +482,6 @@ services:
     volumes:
       - ./nginx/templates:/etc/nginx/templates:ro
       - ./nginx/proxy_params.conf:/etc/nginx/notely/proxy_params.conf:ro
-      - ./nginx/html:/usr/share/nginx/html:ro
     depends_on:
       minio-init:
         condition: service_completed_successfully
