@@ -2,14 +2,17 @@ package cache
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
+
+var ErrInvalidWSTicket = errors.New("invalid or expired ws ticket")
 
 const (
 	prefixRateLimit   = "rl:"
@@ -131,23 +134,49 @@ func (c *RedisCache) SetAccess(ctx context.Context, userID string, st AccessStat
 	_ = c.rdb.Set(ctx, prefixCacheAccess+userID, raw, ttl).Err()
 }
 
-// IssueWSTicket создаёт одноразовый тикет на 30 секунд для безопасного WebSocket-подключения.
-func (c *RedisCache) IssueWSTicket(ctx context.Context, userID string, ttl time.Duration) (string, error) {
+// WSTicketData хранит привязку одноразового WS-тикета к пользователю и конкретной сессии.
+type WSTicketData struct {
+	UserID     string `json:"user_id"`
+	SessionID  string `json:"session_id"`
+	TokenIATMs int64  `json:"token_iat_ms"`
+}
+
+// IssueWSTicket создаёт криптостойкий одноразовый тикет на 30 секунд для безопасного WebSocket-подключения.
+func (c *RedisCache) IssueWSTicket(ctx context.Context, data WSTicketData, ttl time.Duration) (string, error) {
 	if ttl <= 0 {
 		ttl = 30 * time.Second
 	}
-	ticket := uuid.NewString()
-	if err := c.rdb.Set(ctx, prefixWSTicket+ticket, userID, ttl).Err(); err != nil {
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fmt.Errorf("generate ws ticket: %w", err)
+	}
+	payload, err := json.Marshal(data)
+	if err != nil {
+		return "", fmt.Errorf("marshal ws ticket data: %w", err)
+	}
+	ticket := hex.EncodeToString(raw[:])
+	opCtx, cancel := context.WithTimeout(ctx, redisOpTimeout)
+	defer cancel()
+	if err := c.rdb.Set(opCtx, prefixWSTicket+ticket, payload, ttl).Err(); err != nil {
 		return "", err
 	}
 	return ticket, nil
 }
 
 // ConsumeWSTicket атомарно извлекает и удаляет одноразовый WS-тикет.
-func (c *RedisCache) ConsumeWSTicket(ctx context.Context, ticket string) (string, error) {
-	v, err := c.rdb.GetDel(ctx, prefixWSTicket+ticket).Result()
+func (c *RedisCache) ConsumeWSTicket(ctx context.Context, ticket string) (WSTicketData, error) {
+	opCtx, cancel := context.WithTimeout(ctx, redisOpTimeout)
+	defer cancel()
+	v, err := c.rdb.GetDel(opCtx, prefixWSTicket+ticket).Result()
 	if errors.Is(err, redis.Nil) {
-		return "", errors.New("invalid or expired ws ticket")
+		return WSTicketData{}, ErrInvalidWSTicket
 	}
-	return v, err
+	if err != nil {
+		return WSTicketData{}, err
+	}
+	var data WSTicketData
+	if uErr := json.Unmarshal([]byte(v), &data); uErr != nil || data.UserID == "" {
+		return WSTicketData{}, ErrInvalidWSTicket
+	}
+	return data, nil
 }
