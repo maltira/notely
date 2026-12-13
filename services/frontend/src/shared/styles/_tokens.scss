@@ -29,6 +29,8 @@
 
   /* переходы */
   --transition-fast: 100ms;
+  --button-hover-brightness: 0.94;
+  --button-active-brightness: 0.88;
 
   color-scheme: light;
 }
@@ -43,6 +45,8 @@
   --muted-text: #bcb5b5;
   --icon-filter: invert(1);
   --inverse-icon-filter: invert(1);
+  --button-hover-brightness: 1.12;
+  --button-active-brightness: 1.22;
 
   color-scheme: dark;
 }

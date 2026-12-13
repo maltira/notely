@@ -34,3 +34,25 @@
   font-size: 14px;
   line-height: 1.4;
 }
+
+@mixin button-feedback {
+  &:where(:enabled, :any-link):hover {
+    filter: brightness(var(--button-hover-brightness));
+  }
+
+  &:where(:enabled, :any-link):active {
+    filter: brightness(var(--button-active-brightness));
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transition:
+      background-color var(--transition-fast),
+      color var(--transition-fast),
+      filter var(--transition-fast),
+      translate var(--transition-fast);
+
+    &:where(:enabled, :any-link):active {
+      translate: 0 1px;
+    }
+  }
+}

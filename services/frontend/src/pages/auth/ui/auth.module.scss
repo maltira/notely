@@ -61,9 +61,9 @@
     height: 44px;
     margin-top: var(--space-3);
     padding: 11px var(--space-3);
-    border: 1px solid color-mix(in srgb, var(--text) 5%, transparent);
+    border: 1px solid var(--field-border, color-mix(in srgb, var(--text) 5%, transparent));
     border-radius: var(--radius-md);
-    background: var(--muted);
+    background: var(--field-background, var(--muted));
   }
 
   input::placeholder {
@@ -157,4 +157,20 @@
     gap: var(--space-8);
     padding: var(--space-6);
   }
+}
+
+.reset {
+  display: block;
+  width: fit-content;
+  margin-top: var(--space-2);
+  margin-left: auto;
+  color: var(--muted-text);
+}
+
+.reset:hover {
+  text-decoration: underline;
+}
+
+a.reader {
+  @include mixins.button-feedback;
 }

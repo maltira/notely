@@ -136,6 +136,11 @@ export function AuthPage({ registration }: { registration: boolean }) {
                     <Icon name={visible ? 'eye-closed' : 'eye'} />
                   </button>
                 </div>
+                {!registration && (
+                  <Link className={styles.reset} to="/forgot-password">
+                    Забыли пароль?
+                  </Link>
+                )}
               </div>
               {registration && (
                 <label>
@@ -205,11 +210,6 @@ export function AuthPage({ registration }: { registration: boolean }) {
               <Link className={styles.reader} to="/">
                 Продолжить как читатель
               </Link>
-              {!registration && (
-                <Link className={styles.reset} to="/forgot-password">
-                  Забыли пароль?
-                </Link>
-              )}
               <p className={styles.alternative}>
                 {registration ? 'Уже есть аккаунт?' : 'Нет аккаунта?'}{' '}
                 <Link to={registration ? '/login' : '/registration'}>

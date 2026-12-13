@@ -61,10 +61,10 @@
   min-width: 0;
   min-height: 40px;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-border, var(--line));
   border-radius: var(--radius-md);
   color: var(--text);
-  background: var(--surface);
+  background: var(--field-background, var(--surface));
   font: inherit;
   font-size: 16px;
 }
@@ -137,4 +137,8 @@
 
 .error {
   color: var(--danger);
+}
+
+.section a.button {
+  @include mixins.button-feedback;
 }

@@ -213,9 +213,9 @@
 
 .filters select {
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-border, var(--line));
   border-radius: var(--radius-md);
-  background: var(--muted);
+  background: var(--field-background, var(--muted));
 }
 
 .views {
@@ -359,4 +359,22 @@
   .top > .controls {
     flex-wrap: nowrap;
   }
+}
+
+.search:hover:has(input:enabled) {
+  border-color: color-mix(in srgb, var(--text) 32%, transparent);
+}
+
+.search:focus-within:has(input:focus) {
+  border-color: var(--blue);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .search {
+    transition: border-color var(--transition-fast);
+  }
+}
+
+a.create {
+  @include mixins.button-feedback;
 }
