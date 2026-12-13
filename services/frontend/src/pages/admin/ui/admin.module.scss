@@ -1,16 +1,19 @@
+@use '../../../shared/styles' as mixins;
+
 .scroll {
   overflow: auto;
 }
 
 .table {
+  @include mixins.text-button;
+
   width: 100%;
-  font-size: 16px;
   text-align: left;
   border-collapse: collapse;
 }
 
 .table :is(th, td) {
-  padding: 12px;
+  padding: var(--space-3);
   border-bottom: 1px solid var(--line);
 }
 

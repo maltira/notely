@@ -73,7 +73,7 @@ export function Profile({ user, reload }: { user: User; reload: () => Promise<vo
         <textarea name="description" maxLength={500} defaultValue={user.description} />
       </label>
       <div className={ui.actions} aria-label="Предпросмотр аватара">
-        <div style={{ overflow: 'hidden', borderRadius: '50%' }}>
+        <div style={{ overflow: 'hidden', borderRadius: 'var(--radius-round)' }}>
           <div style={{ transform: file ? 'scale(' + zoom + ')' : undefined }}>
             <Avatar name={user.name} src={file ?? preset ?? user.avatar_url} />
           </div>

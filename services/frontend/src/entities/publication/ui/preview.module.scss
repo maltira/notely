@@ -1,11 +1,13 @@
+@use '../../../shared/styles' as mixins;
+
 .card {
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  padding: 16px 16px 20px;
+  padding: var(--space-4) var(--space-4) var(--space-5);
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: var(--radius-xl);
   background: var(--muted);
 }
 
@@ -13,10 +15,10 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4);
   min-width: 0;
   padding: 28px;
-  border-radius: 20px;
+  border-radius: var(--radius-xl);
   background: var(--surface);
 }
 
@@ -26,14 +28,13 @@ a.cardBody:hover {
 
 .excerpt {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .card h2 {
+  @include mixins.text-h3;
+
   margin-bottom: 3px;
-  font-size: 22px;
-  font-weight: 500;
-  line-height: 1.2;
   overflow-wrap: anywhere;
 }
 
@@ -54,12 +55,13 @@ a.cardBody:hover {
 }
 
 .card footer {
+  @include mixins.text-button;
+
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 2px 8px;
-  font-size: 16px;
+  gap: var(--space-2);
+  padding: 2px var(--space-2);
 }
 
 .card footer span {
@@ -77,10 +79,10 @@ a.cardBody:hover {
 }
 
 .tags span {
+  @include mixins.text-tag;
+
   padding: 2px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--muted);
   color: var(--muted-text);
-  font-size: 14px;
-  line-height: 1.4;
 }

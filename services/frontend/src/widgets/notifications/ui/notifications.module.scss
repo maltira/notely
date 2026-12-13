@@ -1,3 +1,5 @@
+@use '../../../shared/styles' as mixins;
+
 .inbox {
   position: relative;
 }
@@ -7,7 +9,7 @@
   width: 38px;
   height: 38px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--muted);
 }
 
@@ -20,7 +22,7 @@
   top: -7px;
   right: -7px;
   min-width: 18px;
-  padding: 2px 4px;
+  padding: 2px var(--space-1);
   border-radius: 10px;
   color: var(--surface);
   background: var(--text);
@@ -28,6 +30,8 @@
 }
 
 .panel {
+  @include mixins.text-button;
+
   position: absolute;
   top: 47px;
   right: 0;
@@ -35,12 +39,11 @@
   overflow: auto;
   width: min(400px, calc(100vw - 28px));
   max-height: min(65vh, 650px);
-  padding: 16px;
+  padding: var(--space-4);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: 0 12px 28px var(--line);
-  font-size: 16px;
 }
 
 .panel h2 {

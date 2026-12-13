@@ -1,13 +1,13 @@
 .cards {
   display: grid;
-  gap: 16px;
+  gap: var(--space-4);
   grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr));
 }
 
 .cards img {
   width: 100%;
   height: 160px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   object-fit: cover;
   background: var(--muted);
 }
@@ -32,10 +32,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-4);
   max-width: 1440px;
   margin: 0 auto;
-  padding: clamp(20px, 4vw, 50px) clamp(16px, 8vw, 110px);
+  padding: clamp(var(--space-5), 4vw, 50px) clamp(var(--space-4), 8vw, 110px);
 }
 
 .aboutNav a:first-child {
@@ -45,14 +45,14 @@
 .aboutContent {
   width: min(780px, calc(100% - 32px));
   margin: 0 auto;
-  padding-bottom: 48px;
+  padding-bottom: var(--space-12);
 }
 
 .about {
   display: grid;
   place-items: center;
-  gap: 24px;
-  margin-bottom: clamp(24px, 5vw, 65px);
+  gap: var(--space-6);
+  margin-bottom: clamp(var(--space-6), 5vw, 65px);
   text-align: center;
 }
 
