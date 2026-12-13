@@ -136,6 +136,11 @@ export function AuthPage({ registration }: { registration: boolean }) {
                     <Icon name={visible ? 'eye-closed' : 'eye'} />
                   </button>
                 </div>
+                {!registration && (
+                  <Link className={styles.reset} to="/forgot-password">
+                    Забыли пароль?
+                  </Link>
+                )}
               </div>
               {registration && (
                 <label>

@@ -1,0 +1,96 @@
+@use '../../shared/styles' as mixins;
+
+:root {
+  @include mixins.text-main;
+
+  color: var(--text);
+  background: var(--surface);
+  font-family:
+    'SF Pro Display',
+    -apple-system,
+    'Segoe UI',
+    sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body,
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  @include mixins.button-feedback;
+
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+img {
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+input:focus-visible {
+  outline: none;
+}
+
+:where(
+    input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']),
+    textarea,
+    select
+  ):enabled:hover {
+  --field-border: color-mix(in srgb, var(--text) 32%, transparent);
+}
+
+:where(
+    input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']),
+    textarea,
+    select
+  ):enabled:focus {
+  --field-border: var(--blue);
+}
+
+:where(input, textarea, select):disabled {
+  --field-background: var(--muted);
+
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(input, textarea, select) {
+    transition:
+      border-color var(--transition-fast),
+      background-color var(--transition-fast);
+  }
+}

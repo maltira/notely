@@ -1,3 +1,5 @@
+@use '../../../shared/styles' as mixins;
+
 .screen {
   display: flex;
   flex-direction: column;
@@ -11,7 +13,7 @@
   display: grid;
   flex: 1;
   align-items: center;
-  gap: 20px;
+  gap: var(--space-5);
   grid-template-columns: minmax(0, 1fr) 341px;
 }
 
@@ -22,22 +24,21 @@
 }
 
 .form header {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
 }
 
 .form h1 {
-  font-size: 42px;
-  font-weight: 400;
-  line-height: 1;
-  letter-spacing: -1px;
+  @include mixins.text-h1;
+
   overflow-wrap: anywhere;
 }
 
 .field {
+  @include mixins.text-button;
+
   display: grid;
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
-  font-size: 16px;
 }
 
 .required {
@@ -47,10 +48,10 @@
 .field input:not([type='file'], [type='color']) {
   min-width: 0;
   height: 44px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
+  padding: 10px var(--space-3);
+  border: 1px solid var(--field-border, var(--line));
+  border-radius: var(--radius-md);
+  background: var(--field-background, var(--surface));
 }
 
 .addCategory,
@@ -61,7 +62,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .addCategory input {
@@ -72,21 +73,22 @@
 .categories button,
 .actions button,
 .leave button {
+  @include mixins.text-button;
+
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-height: 40px;
-  padding: 8px 13px;
+  padding: var(--space-2) 13px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  font-size: 16px;
+  border-radius: var(--radius-md);
   background: var(--muted);
 }
 
 .categories button {
   min-height: 30px;
-  padding: 4px 8px;
+  padding: var(--space-1) var(--space-2);
 }
 
 .addCategory img,
@@ -120,7 +122,7 @@
 
 .error {
   color: var(--danger);
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 
 .leave {
@@ -131,7 +133,7 @@
   margin: 0 auto;
   padding: 14px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   inset: auto 16px 16px;
   background: var(--surface);
   box-shadow: 0 8px 32px var(--line);
@@ -139,7 +141,7 @@
 
 @media (width <= 1100px) {
   .screen {
-    padding: 48px 32px;
+    padding: var(--space-12) var(--space-8);
   }
 
   .columns {
@@ -149,12 +151,12 @@
 
 @media (width <= 760px) {
   .screen {
-    padding: 24px 16px;
+    padding: var(--space-6) var(--space-4);
   }
 
   .columns {
     align-items: start;
-    gap: 24px;
+    gap: var(--space-6);
     grid-template-columns: minmax(0, 1fr);
   }
 

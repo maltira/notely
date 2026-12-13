@@ -1,37 +1,39 @@
+@use '../../../shared/styles' as mixins;
+
 .screen {
   display: grid;
   place-items: center;
   min-height: 100dvh;
-  padding: 16px;
+  padding: var(--space-4);
   background: var(--muted);
 }
 
 .panel {
   display: flex;
   flex-direction: column;
-  gap: 48px;
+  gap: var(--space-12);
   width: min(100%, 437px);
-  padding: 32px 36px;
+  padding: var(--space-8) 36px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
 }
 
 .heading {
   display: grid;
   justify-items: center;
-  gap: 24px;
+  gap: var(--space-6);
   text-align: center;
 
   h1 {
+    @include mixins.text-h3;
+
     margin-bottom: 10px;
-    font-size: 22px;
-    font-weight: 500;
-    line-height: 1.2;
   }
 
   p {
-    font-size: 16px;
+    @include mixins.text-button;
+
     opacity: 0.5;
   }
 }
@@ -41,7 +43,7 @@
   place-items: center;
   width: 44px;
   height: 44px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--text);
   color: var(--surface);
   font-size: 28px;
@@ -50,22 +52,22 @@
 
 .fields {
   display: grid;
-  gap: 20px;
+  gap: var(--space-5);
   font-size: 16px;
 
   input {
     display: block;
     width: 100%;
     height: 44px;
-    margin-top: 12px;
-    padding: 11px 12px;
-    border: 1px solid rgb(21 20 20 / 5%);
-    border-radius: 8px;
-    background: var(--muted);
+    margin-top: var(--space-3);
+    padding: 11px var(--space-3);
+    border: 1px solid var(--field-border, color-mix(in srgb, var(--text) 5%, transparent));
+    border-radius: var(--radius-md);
+    background: var(--field-background, var(--muted));
   }
 
   input::placeholder {
-    color: rgb(21 20 20 / 30%);
+    color: color-mix(in srgb, var(--text) 30%, transparent);
   }
 }
 
@@ -99,9 +101,10 @@
 }
 
 .actions {
+  @include mixins.text-button;
+
   display: grid;
-  gap: 12px;
-  font-size: 16px;
+  gap: var(--space-3);
 }
 
 .submit,
@@ -111,7 +114,7 @@
   place-items: center;
   height: 40px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 
 .submit {
@@ -131,18 +134,18 @@
 
 .reader {
   background: var(--muted);
-  color: rgb(21 20 20 / 70%);
+  color: color-mix(in srgb, var(--text) 70%, transparent);
 }
 
 .alternative {
-  margin-top: 12px;
+  margin-top: var(--space-3);
   text-align: center;
-  color: rgb(21 20 20 / 50%);
+  color: color-mix(in srgb, var(--text) 50%, transparent);
 }
 
 .alternative a {
   margin-left: 3px;
-  color: rgb(21 20 20 / 75%);
+  color: color-mix(in srgb, var(--text) 75%, transparent);
 }
 
 .alternative a:hover {
@@ -151,7 +154,23 @@
 
 @media (width <= 420px) {
   .panel {
-    gap: 32px;
-    padding: 24px;
+    gap: var(--space-8);
+    padding: var(--space-6);
   }
+}
+
+.reset {
+  display: block;
+  width: fit-content;
+  margin-top: var(--space-2);
+  margin-left: auto;
+  color: var(--muted-text);
+}
+
+.reset:hover {
+  text-decoration: underline;
+}
+
+a.reader {
+  @include mixins.button-feedback;
 }

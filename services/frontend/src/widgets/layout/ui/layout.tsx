@@ -1,23 +1,49 @@
 import { useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { getCategories } from '../../../entities/publication'
 import { logout, useSession } from '../../../features/auth'
+import { updateAppearance, useAppearance } from '../../../shared/appearance'
 import { Icon } from '../../../shared/ui'
 import { feeds } from '../model/feeds'
 import type { FeedContext, FeedPath } from '../model/feeds'
 import styles from './layout.module.scss'
 
-export function Layout() {
+export function Layout({ notifications }: { notifications: ReactNode }) {
   const session = useSession()
   const location = useLocation()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
-  const [wide, setWide] = useState(() => localStorage.getItem('notely.feed.layout') === 'single')
+  const { wide, greetingHidden } = useAppearance()
   const [error, setError] = useState('')
   const feed = feeds[location.pathname as FeedPath]
   const user = session?.user
+  const primary = [
+    ...(user && !greetingHidden
+      ? [{ path: '/greeting', title: 'Добро пожаловать', icon: 'mood' }]
+      : []),
+    { path: '/', title: 'Все публикации', icon: 'home' },
+    { path: '/categories', title: 'Категории', icon: 'category' },
+    { path: '/authors', title: 'Авторы', icon: 'user' },
+  ]
+  const secondary = [
+    ...(Object.keys(feeds) as FeedPath[])
+      .filter((path) => path !== '/')
+      .map((path) => ({ path, ...feeds[path] })),
+    { path: '/subscriptions', title: 'Мои подписки', icon: 'user-check' },
+  ]
+  const bottom = [
+    ...(user ? [{ path: '/settings', title: 'Настройки', icon: 'settings' }] : []),
+    ...(user?.role === 'admin'
+      ? [{ path: '/admin', title: 'Администрирование', icon: 'protect' }]
+      : []),
+    { path: '/about', title: 'О нас', icon: 'question-line' },
+  ]
+  const active = [...primary, ...secondary, ...bottom].find(
+    ({ path }) =>
+      path === location.pathname || (path !== '/' && location.pathname.startsWith(path + '/')),
+  )
   const search = params.get('search') ?? ''
   const canFilter = location.pathname === '/' && (!user || params.get('feed') !== 'following')
   const categories = useQuery({
@@ -37,8 +63,7 @@ export function Layout() {
   }
 
   function changeLayout(next: boolean) {
-    setWide(next)
-    localStorage.setItem('notely.feed.layout', next ? 'single' : 'multi')
+    updateAppearance({ wide: next })
   }
 
   function selectCategory(id: string) {
@@ -88,12 +113,15 @@ export function Layout() {
           <div className={styles.top}>
             <div className={styles.breadcrumb}>
               <span>{feed && feed.access === 'required' ? 'Личное' : 'Главная'} /</span>
-              <Icon name={feed?.icon ?? 'home'} />
-              {feed?.title ?? 'Публикация'}
+              <Icon name={active?.icon ?? 'home'} />
+              {active?.title ?? feed?.title ?? 'Публикация'}
             </div>
-            <Link className={styles.wordmark} to="/">
-              Notely
-            </Link>
+            <div className={styles.controls}>
+              {notifications}
+              <Link className={styles.wordmark} to="/">
+                Notely
+              </Link>
+            </div>
           </div>
           {feed && (
             <div className={styles.actions}>
@@ -165,19 +193,27 @@ export function Layout() {
       <aside className={styles.sidebar}>
         <nav aria-label="Разделы Notely">
           <p>ГЛАВНАЯ</p>
-          <NavLink to="/" end>
-            <Icon name="home" />
-            Все публикации
-          </NavLink>
+          {primary.map(({ path, icon, title }) => (
+            <NavLink to={path} end={path === '/'} key={path}>
+              <Icon name={icon} />
+              {title}
+            </NavLink>
+          ))}
           <p>ЛИЧНОЕ</p>
-          {(Object.keys(feeds) as FeedPath[])
-            .filter((path) => path !== '/')
-            .map((path) => (
-              <NavLink to={path} key={path}>
-                <Icon name={feeds[path].icon} />
-                {feeds[path].title}
-              </NavLink>
-            ))}
+          {secondary.map(({ path, icon, title }) => (
+            <NavLink to={path} key={path}>
+              <Icon name={icon} />
+              {title}
+            </NavLink>
+          ))}
+        </nav>
+        <nav className={styles.secondary} aria-label="Настройки и информация">
+          {bottom.map(({ path, icon, title }) => (
+            <NavLink to={path} key={path}>
+              <Icon name={icon} />
+              {title}
+            </NavLink>
+          ))}
         </nav>
       </aside>
       <main className={styles.page}>

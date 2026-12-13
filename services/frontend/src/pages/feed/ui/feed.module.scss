@@ -1,24 +1,26 @@
+@use '../../../shared/styles' as mixins;
+
 .feed {
   display: grid;
-  gap: 32px;
+  gap: var(--space-8);
 }
 
 .heading {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .heading h1 {
+  @include mixins.text-h2;
+
   display: flex;
   align-items: center;
-  gap: 12px;
-  font-size: 28px;
-  font-weight: 400;
-  line-height: 1.1;
+  gap: var(--space-3);
 }
 
 .heading p {
-  font-size: 16px;
+  @include mixins.text-button;
+
   opacity: 0.6;
 }
 
@@ -37,7 +39,7 @@
 .pagination {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .tabs {
@@ -49,12 +51,13 @@
 .status button,
 .detailActions button,
 .detailActions a {
+  @include mixins.text-button;
+
   min-height: 36px;
-  padding: 6px 12px;
+  padding: 6px var(--space-3);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--muted);
-  font-size: 16px;
 }
 
 .tabs button[aria-pressed='true'] {
@@ -67,15 +70,16 @@
 }
 
 .pagination {
+  @include mixins.text-button;
+
   justify-content: center;
-  font-size: 16px;
 }
 
 .status {
   display: grid;
   justify-items: center;
   place-content: center;
-  gap: 12px;
+  gap: var(--space-3);
   min-height: 180px;
   text-align: center;
 }
@@ -93,7 +97,7 @@
 .skeleton {
   min-height: 240px;
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: var(--radius-xl);
   background: var(--muted);
 }
 
@@ -102,7 +106,7 @@
 .detailActions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .cardActions img {
@@ -119,17 +123,17 @@
   display: flex;
   position: relative;
   flex-direction: column;
-  gap: 24px;
+  gap: var(--space-6);
   min-height: calc(100dvh - 160px);
-  padding: 48px;
-  border-radius: 20px;
+  padding: var(--space-12);
+  border-radius: var(--radius-xl);
   background: var(--surface);
-  box-shadow: 0 0 32px rgb(21 20 20 / 5%);
+  box-shadow: 0 0 32px color-mix(in srgb, var(--text) 5%, transparent);
 }
 
 .paper header {
   display: grid;
-  gap: 12px;
+  gap: var(--space-3);
   padding-right: 46px;
 }
 
@@ -139,10 +143,8 @@
 }
 
 .paper h1 {
-  font-size: 42px;
-  font-weight: 400;
-  line-height: 1;
-  letter-spacing: -1px;
+  @include mixins.text-h1;
+
   overflow-wrap: anywhere;
 }
 
@@ -151,16 +153,17 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
   margin-top: auto;
-  padding-top: 24px;
+  padding-top: var(--space-6);
 }
 
-.paper footer span {
-  padding: 10px 16px;
-  border-radius: 8px;
+.author {
+  @include mixins.text-button;
+
+  padding: 10px var(--space-4);
+  border-radius: var(--radius-md);
   background: var(--muted);
-  font-size: 16px;
 }
 
 .close {
@@ -171,7 +174,7 @@
   place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--muted);
 }
 
@@ -191,7 +194,7 @@
 
 .document {
   display: grid;
-  gap: 12px;
+  gap: var(--space-3);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -208,14 +211,14 @@
 
 .document pre {
   overflow: auto;
-  padding: 12px;
-  border-radius: 6px;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
   background: var(--muted);
 }
 
 .document blockquote {
   margin: 0;
-  padding-left: 16px;
+  padding-left: var(--space-4);
   border-left: 3px solid var(--line);
 }
 
@@ -226,7 +229,7 @@
 
 @media (width <= 850px) {
   .viewer {
-    padding: 24px;
+    padding: var(--space-6);
   }
 
   .paper {
@@ -240,12 +243,12 @@
   }
 
   .viewer {
-    padding: 12px;
+    padding: var(--space-3);
   }
 
   .paper {
     min-height: calc(100dvh - 24px);
-    padding: 24px;
+    padding: var(--space-6);
   }
 
   .paper h1 {

@@ -1,6 +1,6 @@
 .editor {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
 }
 
@@ -18,7 +18,7 @@
 }
 
 .link {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 .toolbar button,
@@ -26,9 +26,9 @@
 .file,
 .color {
   min-height: 32px;
-  padding: 4px 7px;
+  padding: var(--space-1) 7px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--muted);
   font-size: 14px;
 }
@@ -98,13 +98,13 @@
 .link input {
   min-width: 0;
   max-width: 100%;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  padding: 6px var(--space-2);
+  border: 1px solid var(--field-border, var(--line));
+  border-radius: var(--radius-sm);
 }
 
 .error {
-  margin-top: 8px;
+  margin-top: var(--space-2);
   color: var(--danger);
   font-size: 14px;
 }
@@ -139,7 +139,7 @@
 
   blockquote {
     margin-inline: 0;
-    padding-inline-start: 12px;
+    padding-inline-start: var(--space-3);
     border-inline-start: 3px solid var(--line);
   }
 }
@@ -148,6 +148,6 @@
   content: attr(data-placeholder);
   float: left;
   height: 0;
-  color: rgb(21 20 20 / 45%);
+  color: color-mix(in srgb, var(--text) 45%, transparent);
   pointer-events: none;
 }

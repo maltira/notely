@@ -1,0 +1,27 @@
+@use '../../../shared/styles' as mixins;
+
+.scroll {
+  overflow: auto;
+}
+
+.table {
+  @include mixins.text-button;
+
+  width: 100%;
+  text-align: left;
+  border-collapse: collapse;
+}
+
+.table :is(th, td) {
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.table th {
+  background: var(--muted);
+  white-space: nowrap;
+}
+
+.table td {
+  overflow-wrap: anywhere;
+}

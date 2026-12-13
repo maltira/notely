@@ -1,0 +1,58 @@
+@mixin text-h1 {
+  font-size: 42px;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: -1px;
+}
+
+@mixin text-h2 {
+  font-size: 28px;
+  font-weight: 400;
+  line-height: 1.1;
+}
+
+@mixin text-h3 {
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+@mixin text-h4 {
+  font-size: 20px;
+  font-weight: 500;
+}
+
+@mixin text-main {
+  font-size: 18px;
+}
+
+@mixin text-button {
+  font-size: 16px;
+}
+
+@mixin text-tag {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+@mixin button-feedback {
+  &:where(:enabled, :any-link):hover {
+    filter: brightness(var(--button-hover-brightness));
+  }
+
+  &:where(:enabled, :any-link):active {
+    filter: brightness(var(--button-active-brightness));
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transition:
+      background-color var(--transition-fast),
+      color var(--transition-fast),
+      filter var(--transition-fast),
+      translate var(--transition-fast);
+
+    &:where(:enabled, :any-link):active {
+      translate: 0 1px;
+    }
+  }
+}
